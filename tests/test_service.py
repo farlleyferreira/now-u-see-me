@@ -140,7 +140,7 @@ class CardTest(ServiceBase):
 
     def test_card_cannot_skip_security(self):
         self.svc.move_card(self.task, "dev", actor="developer-agent")
-        self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234")
+        self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234", author="developer-agent")
         with self.assertRaises(Refused) as cm:
             self.svc.move_card(self.task, "qa", actor="developer-agent")
         self.assertEqual(cm.exception.code, "illegal_move")
@@ -153,17 +153,17 @@ class CardTest(ServiceBase):
 
     def full_path_to_qa(self):
         self.svc.move_card(self.task, "dev", actor="developer-agent")
-        self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234")
+        self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234", author="developer-agent")
         self.svc.move_card(self.task, "security", actor="developer-agent")
-        self.svc.add_evidence(self.did, "security_scan", "no findings", card_id=self.task)
+        self.svc.add_evidence(self.did, "security_scan", "no findings", card_id=self.task, author="security-agent")
         self.svc.move_card(self.task, "qa", actor="security-agent")
 
     def test_blocking_finding_holds_security(self):
         self.svc.move_card(self.task, "dev", actor="developer-agent")
-        self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234")
+        self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234", author="developer-agent")
         self.svc.move_card(self.task, "security", actor="developer-agent")
-        self.svc.add_evidence(self.did, "security_scan", "1 finding", card_id=self.task)
-        self.svc.add_evidence(self.did, "finding_blocking", "password logged", card_id=self.task)
+        self.svc.add_evidence(self.did, "security_scan", "1 finding", card_id=self.task, author="security-agent")
+        self.svc.add_evidence(self.did, "finding_blocking", "password logged", card_id=self.task, author="security-agent")
         with self.assertRaises(Refused):
             self.svc.move_card(self.task, "qa", actor="security-agent")
         self.svc.move_card(self.task, "dev", actor="security-agent", reason="password logged")
@@ -174,7 +174,7 @@ class CardTest(ServiceBase):
         with self.assertRaises(Refused) as cm:
             self.svc.move_card(self.task, "validation", actor="qa-agent")
         self.assertEqual(cm.exception.code, "criteria_open")
-        ev = self.svc.add_evidence(self.did, "test_result", "passed", card_id=self.task)
+        ev = self.svc.add_evidence(self.did, "test_result", "passed", card_id=self.task, author="qa-agent")
         self.svc.set_criterion(self.crit, "verified", ev, actor="qa-agent")
         self.svc.move_card(self.task, "validation", actor="qa-agent")
         self.assertEqual(self.col(), "validation")
@@ -188,13 +188,13 @@ class CardTest(ServiceBase):
 
     def test_done_requires_validations(self):
         self.full_path_to_qa()
-        ev = self.svc.add_evidence(self.did, "test_result", "passed", card_id=self.task)
+        ev = self.svc.add_evidence(self.did, "test_result", "passed", card_id=self.task, author="qa-agent")
         self.svc.set_criterion(self.crit, "verified", ev, actor="qa-agent")
         self.svc.move_card(self.task, "validation", actor="qa-agent")
         with self.assertRaises(Refused):
             self.svc.move_card(self.task, "done", actor="architect-agent")
-        self.svc.add_evidence(self.did, "architect_validation", "matches TRD", card_id=self.task)
-        self.svc.add_evidence(self.did, "product_validation", "matches PRD", card_id=self.task)
+        self.svc.add_evidence(self.did, "architect_validation", "matches TRD", card_id=self.task, author="architect-agent")
+        self.svc.add_evidence(self.did, "product_validation", "matches PRD", card_id=self.task, author="product-agent")
         self.svc.move_card(self.task, "done", actor="product-agent")
         self.assertEqual(self.col(), "done")
 

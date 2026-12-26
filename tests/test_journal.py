@@ -71,13 +71,6 @@ class JournalTest(TempHome):
         r = journal.replay(self.store)
         self.assertEqual((r.applied, len(r.quarantined)), (0, 0))
 
-    def test_secret_masked_in_journal_and_db(self):
-        p = journal.record("message", msg_op("token sk-ant-api03-abcdefghijklmnopqrstuvwxyz"))
-        self.assertNotIn("abcdefghijklmnop", p.read_text(encoding="utf-8"))
-        journal.replay(self.store)
-        text = self.store.conn.execute("SELECT text FROM messages").fetchone()[0]
-        self.assertIn("***", text)
-
     def test_order_preserved(self):
         for t in ("one", "two", "three"):
             journal.record("message", msg_op(t))

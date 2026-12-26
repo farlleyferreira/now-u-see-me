@@ -111,15 +111,15 @@ class McpTest(TempHome):
         crit = self.tool("nusm_add_criterion", demand_id=did, source="prd", text="Label reads Sign in",
                          card_id=card)[0]["criterion_id"]
         self.tool("nusm_move_card", card_id=card, to_column="dev", actor="developer-agent")
-        self.tool("nusm_add_evidence", demand_id=did, kind="commit", data="diff", card_id=card, commit_sha="abc")
+        self.tool("nusm_add_evidence", demand_id=did, kind="commit", data="diff", card_id=card, commit_sha="abc", author="developer-agent")
         self.tool("nusm_move_card", card_id=card, to_column="security", actor="developer-agent")
-        self.tool("nusm_add_evidence", demand_id=did, kind="security_scan", data="clean", card_id=card)
+        self.tool("nusm_add_evidence", demand_id=did, kind="security_scan", data="clean", card_id=card, author="security-agent")
         self.tool("nusm_move_card", card_id=card, to_column="qa", actor="security-agent")
         ev = self.tool("nusm_add_evidence", demand_id=did, kind="test_result", data="label: passed",
-                       card_id=card)[0]["evidence_id"]
+                       card_id=card, author="qa-agent")[0]["evidence_id"]
         self.tool("nusm_set_criterion", criterion_id=crit, status="verified", evidence_id=ev, actor="qa-agent")
         self.tool("nusm_move_card", card_id=card, to_column="validation", actor="qa-agent")
-        self.tool("nusm_add_evidence", demand_id=did, kind="product_validation", data="ok", card_id=card)
+        self.tool("nusm_add_evidence", demand_id=did, kind="product_validation", data="ok", card_id=card, author="product-agent")
         self.tool("nusm_move_card", card_id=card, to_column="done", actor="product-agent")
         out, raw = self.tool("nusm_advance_phase", demand_id=did, actor="manager-agent")
         self.assertEqual(out, {"phase": "ready_for_merge"}, raw)

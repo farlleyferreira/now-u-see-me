@@ -57,7 +57,8 @@ TOOLS = {
                                 status={"type": "string", "enum": ["open", "verified", "failed"]})),
     "nusm_add_evidence": ("Store evidence (commit, test_result, security_scan, finding_blocking, finding_resolved, "
                           "architect_validation, product_validation, log...).",
-                          _obj(["demand_id", "kind", "data"], demand_id=S, kind=S, data=S, card_id=S, commit_sha=S)),
+                          _obj(["demand_id", "kind", "data", "author"], demand_id=S, kind=S, data=S, card_id=S,
+                               commit_sha=S, author=S)),
     "nusm_add_claim": ("Register a factual claim with its evidence reference (kind: file_line, commit, test, "
                        "criterion, other).", _obj(["demand_id", "agent", "claim", "kind", "ref"], demand_id=S,
                                                   agent=S, claim=S, kind=S, ref=S)),
@@ -115,7 +116,7 @@ def call(svc: Service, name: str, a: dict):
         return {"status": a["status"]}
     if name == "nusm_add_evidence":
         return {"evidence_id": svc.add_evidence(a["demand_id"], a["kind"], a["data"], a.get("card_id"),
-                                                a.get("commit_sha"))}
+                                                a.get("commit_sha"), a.get("author"))}
     if name == "nusm_add_claim":
         return {"claim_id": svc.add_claim(a["demand_id"], a["agent"], a["claim"], a["kind"], a["ref"])}
     if name == "nusm_verify_claims":

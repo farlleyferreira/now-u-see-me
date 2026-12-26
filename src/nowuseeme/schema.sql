@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS demands(
   track TEXT CHECK (track IN ('lean','standard','reinforced')),
   phase TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('open','ready_for_merge','cancelled')),
-  branch TEXT, created_at REAL NOT NULL, closed_at REAL);
+  branch TEXT, risk_flags TEXT NOT NULL DEFAULT '[]', created_at REAL NOT NULL, closed_at REAL);
 
 CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY AUTOINCREMENT, demand_id TEXT, author TEXT NOT NULL,
@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS decisions(
   id TEXT PRIMARY KEY, demand_id TEXT NOT NULL, gate TEXT NOT NULL,
   verdict TEXT NOT NULL CHECK (verdict IN ('approved','rejected','approved_with_condition')),
   condition TEXT, actor TEXT NOT NULL, by_proxy INTEGER NOT NULL DEFAULT 0,
-  message_id INTEGER, reason TEXT, created_at REAL NOT NULL);
+  message_id INTEGER, doc_version INTEGER, reason TEXT, created_at REAL NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_decisions_message ON decisions(message_id) WHERE message_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS documents(
   id INTEGER PRIMARY KEY AUTOINCREMENT, demand_id TEXT NOT NULL, kind TEXT NOT NULL, version INTEGER NOT NULL,
@@ -46,7 +47,7 @@ CREATE TABLE IF NOT EXISTS transitions(
 CREATE TABLE IF NOT EXISTS evidence(
   id TEXT PRIMARY KEY, demand_id TEXT NOT NULL, card_id TEXT, kind TEXT NOT NULL,
   data BLOB NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, truncated INTEGER NOT NULL DEFAULT 0,
-  commit_sha TEXT, created_at REAL NOT NULL);
+  commit_sha TEXT, author TEXT, created_at REAL NOT NULL);
 
 CREATE TABLE IF NOT EXISTS runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, demand_id TEXT, card_id TEXT, agent TEXT NOT NULL, session_id TEXT,
@@ -63,7 +64,7 @@ CREATE TABLE IF NOT EXISTS deletions(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ordered_by_message INTEGER, executed_by TEXT NOT NULL,
   scope TEXT NOT NULL, count INTEGER NOT NULL, created_at REAL NOT NULL);
 
-CREATE TABLE IF NOT EXISTS applied(key TEXT PRIMARY KEY, applied_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS applied(key TEXT PRIMARY KEY, result TEXT, applied_at REAL NOT NULL);
 
 CREATE TABLE IF NOT EXISTS checkpoints(
   id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, event TEXT NOT NULL, tool TEXT, detail TEXT,

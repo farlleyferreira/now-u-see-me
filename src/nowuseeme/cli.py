@@ -89,8 +89,23 @@ def _run(args) -> int:
         return 0
     if args.cmd == "hook":
         from . import hook
-        payload = json.loads(sys.stdin.read() or "{}")
-        res = hook.handle(payload, open_service())
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+            if not isinstance(payload, dict):
+                raise ValueError("payload is not an object")
+        except ValueError:
+            print(json.dumps({"action": "block", "message": "Now U See Me: unreadable hook payload."}))
+            return 0
+        try:
+            svc = open_service()
+        except Exception:  # noqa: BLE001 - database unavailable: still enforce policy (as host, the strict side)
+            if payload.get("hook_event_name") == "pre_tool_call":
+                res = hook.decide_tool(payload.get("tool_name"), payload.get("tool_input") or {}, payload.get("cwd"),
+                                       "operator")
+                if res:
+                    print(json.dumps(res))
+            return 0
+        res = hook.handle(payload, svc)
         if res:
             print(json.dumps(res))
         return 0

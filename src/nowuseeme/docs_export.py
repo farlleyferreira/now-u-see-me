@@ -43,7 +43,7 @@ def scan_edits(store: Store, demand_id: str, project_root: Path, service) -> lis
     if not out_dir.exists():
         return notes
     for p in sorted(out_dir.glob("*.md")):
-        text = p.read_text(encoding="utf-8").replace("\r\n", "\n")
+        text = p.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
         m = _HEADER.match(text)
         if not m:
             notes.append(f"{p.name}: header missing, ignored")
@@ -57,7 +57,7 @@ def scan_edits(store: Store, demand_id: str, project_root: Path, service) -> lis
         if version < latest:
             notes.append(f"{p.name}: edited from version {version} but version {latest} exists; not applied (conflict)")
             continue
-        new_version = service.save_document(demand_id, kind, body, author="operator-edit")
+        new_version = service.save_document(demand_id, kind, body, author="file-edit")
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             f.write(f"<!-- nowuseeme: kind={kind} version={new_version} sha256={_sha(body)} -->\n" + body)
         notes.append(f"{p.name}: saved as version {new_version}")

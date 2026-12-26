@@ -46,9 +46,9 @@ class ClaimsTest(TempHome):
         }
         crit = self.svc.add_criterion(self.did, "prd", "401 on bad password")
         c["crit_ok"] = self.svc.add_claim(self.did, "qa-agent", "x", "criterion", crit)
-        self.svc.add_evidence(self.did, "test_result", "test_login: passed")
+        self.svc.add_evidence(self.did, "test_result", "test_login: passed", author="qa-agent")
         c["test_ok"] = self.svc.add_claim(self.did, "qa-agent", "x", "test", "test_login")
-        self.svc.add_evidence(self.did, "test_result", "test_logout: failed")
+        self.svc.add_evidence(self.did, "test_result", "test_logout: failed", author="qa-agent")
         c["test_bad"] = self.svc.add_claim(self.did, "qa-agent", "x", "test", "test_logout")
         counts = claims.verify(self.store, self.did, self.repo)
         expect = {"fl_ok": "verified", "fl_bad": "contradicted", "fl_missing": "contradicted",

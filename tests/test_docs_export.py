@@ -35,7 +35,7 @@ class ExportTest(TempHome):
         notes = docs_export.scan_edits(self.store, self.did, self.root, self.svc)
         self.assertEqual(notes, ["prd.md: saved as version 2"])
         row = self.store.conn.execute("SELECT author, content FROM documents WHERE kind='prd' AND version=2").fetchone()
-        self.assertEqual(row["author"], "operator-edit")
+        self.assertEqual(row["author"], "file-edit")
         self.assertIn("login and logout", row["content"])
         self.assertEqual(docs_export.scan_edits(self.store, self.did, self.root, self.svc), [])  # header refreshed
 

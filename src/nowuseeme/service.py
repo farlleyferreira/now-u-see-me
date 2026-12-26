@@ -8,14 +8,45 @@ import re
 import zlib
 
 from . import journal
+from .apply import ApplyError, TransientError
 from .flow import Flow
+from .redact import mask
 from .store import Store, new_id, now
 
 DEFAULT_EVIDENCE_MAX = 5 * 1024 * 1024
 TRUNC_MARK = b"\n...[truncated by Now U See Me]...\n"
 _MENTION = re.compile(r"@([a-z]+(?:-[a-z]+)*-agent)\b")
 APPROVED = ("approved", "approved_with_condition")
+VERDICTS = ("approved", "rejected", "approved_with_condition")
 DEMAND_TABLES = ("messages", "decisions", "documents", "cards", "criteria", "transitions", "evidence", "runs", "claims")
+MESSAGE_KINDS = ("message", "consult", "intervention", "handoff", "system")
+LEVELS = ("epic", "task", "subtask")
+SCORES = (None, "low", "medium", "high")
+CRITERION_STATUS = ("open", "verified", "failed")
+CRITERION_SOURCES = ("prd", "trd")
+CLAIM_KINDS = ("file_line", "commit", "test", "criterion", "other")
+# The operator's message must actually say yes (en / pt / es). Rejections need no wording: refusing is safe.
+_APPROVAL_WORDS = re.compile(
+    r"(?i)\b(approv\w*|aprov\w*|ok|okay|sim|yes|lgtm|go ahead|pode seguir|pode prosseguir|segue|seguir|"
+    r"de acordo|concordo|fechado|manda ver|adelante|s[ií] ?,? ?aprobado|aprobad\w*)\b")
+
+# Who may record which evidence, and who may move a card out of each column.
+EVIDENCE_ROLES = {
+    "commit": {"developer-agent"},
+    "security_scan": {"security-agent"}, "finding_blocking": {"security-agent"}, "finding_resolved": {"security-agent"},
+    "test_result": {"qa-agent"},
+    "architect_validation": {"architect-agent"},
+    "product_validation": {"product-agent"},
+}
+MOVE_ROLES = {
+    ("planned", "dev"): {"developer-agent", "manager-agent"},
+    ("dev", "security"): {"developer-agent"},
+    ("security", "qa"): {"security-agent"},
+    ("security", "dev"): {"security-agent"},
+    ("qa", "validation"): {"qa-agent"},
+    ("qa", "dev"): {"qa-agent"},
+    ("validation", "done"): {"product-agent", "architect-agent", "manager-agent"},
+}
 
 
 class Refused(Exception):
@@ -23,6 +54,10 @@ class Refused(Exception):
         super().__init__(f"{code}: {reason}")
         self.code = code
         self.reason = reason
+
+
+def _norm(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 class Service:
@@ -36,7 +71,14 @@ class Service:
         return self.store.conn.execute(sql, args).fetchone()
 
     def _commit(self, kind, ops):
-        return journal.commit(self.store, kind, ops)
+        try:
+            return journal.commit(self.store, kind, ops)
+        except journal.Conflict as exc:
+            raise Refused("conflict", f"another write got there first ({exc}); re-read and retry") from exc
+        except TransientError as exc:
+            raise Refused("busy", f"database busy; the write is journaled and will be applied later ({exc})") from exc
+        except ApplyError as exc:
+            raise Refused("invalid", str(exc)) from exc
 
     def _demand(self, demand_id):
         row = self._one("SELECT * FROM demands WHERE id=?", (demand_id,))
@@ -49,6 +91,11 @@ class Service:
         if row is None:
             raise Refused("unknown_card", f"no card {card_id}")
         return row
+
+    @staticmethod
+    def _choice(name, value, allowed):
+        if value not in allowed:
+            raise Refused("invalid", f"{name} must be one of {[a for a in allowed if a]}, got {value!r}")
 
     @staticmethod
     def _ins(table, row):
@@ -64,10 +111,12 @@ class Service:
         return pid
 
     def open_demand(self, project_id: str, title: str, author: str) -> str:
+        if not self._one("SELECT 1 FROM projects WHERE id=?", (project_id,)):
+            raise Refused("unknown_project", project_id)
         did = new_id("dem")
         t = now()
         self._commit("demand", [
-            self._ins("demands", {"id": did, "project_id": project_id, "title": title, "phase": "interview",
+            self._ins("demands", {"id": did, "project_id": project_id, "title": mask(title), "phase": "interview",
                                   "status": "open", "branch": f"nusm/{did}", "created_at": t}),
             self._ins("transitions", {"demand_id": did, "from_state": None, "to_state": "interview",
                                       "actor": author, "created_at": t}),
@@ -75,8 +124,12 @@ class Service:
         return did
 
     def post(self, demand_id, author, text, kind="message", mentions=None, session_id=None) -> int:
-        if kind == "operator":
+        if kind == "operator" or author == "operator":
             raise Refused("not_operator", "operator messages are captured by the runtime hook only")
+        self._choice("kind", kind, MESSAGE_KINDS)
+        if demand_id is not None:
+            self._demand(demand_id)
+        text = mask(_norm(text))
         if mentions is None:
             mentions = sorted(set(_MENTION.findall(text)))
         res = self._commit("message", [self._ins("messages", {
@@ -85,6 +138,7 @@ class Service:
         return res["rowids"][0]
 
     def record_operator_message(self, text, session_id, demand_id=None) -> int:
+        text = mask(_norm(text))
         res = self._commit("message", [self._ins("messages", {
             "demand_id": demand_id, "author": "operator", "kind": "operator", "text": text,
             "mentions": json.dumps(sorted(set(_MENTION.findall(text)))), "session_id": session_id,
@@ -94,19 +148,26 @@ class Service:
     # ---- track and documents ---------------------------------------------------------------
     def set_track(self, demand_id, track, actor, reason, risk_flags: set) -> None:
         d = self._demand(demand_id)
-        self.flow.phases(track)  # validates
+        if track not in self.flow.tracks:
+            raise Refused("invalid", f"unknown track {track!r}")
         if d["phase"] != "interview":
             raise Refused("track_locked", "the track can only be set during the interview")
-        floor = set(self.flow.track_floor_risks) & set(risk_flags or ())
+        flags = set(json.loads(d["risk_flags"] or "[]")) | set(risk_flags or ())  # sticky: flags never go away
+        floor = set(self.flow.track_floor_risks) & flags
         if track == "lean" and floor:
             raise Refused("track_floor", f"risk {sorted(floor)} requires at least the standard track")
-        self._commit("track", [{"op": "update", "table": "demands", "set": {"track": track}, "where": {"id": demand_id}},
-                               self._ins("messages", {"demand_id": demand_id, "author": actor, "kind": "system",
-                                                      "text": f"track set to {track}: {reason}",
-                                                      "mentions": "[]", "created_at": now()})])
+        self._commit("track", [
+            {"op": "update", "table": "demands", "set": {"track": track, "risk_flags": json.dumps(sorted(flags))},
+             "where": {"id": demand_id}},
+            self._ins("messages", {"demand_id": demand_id, "author": actor, "kind": "system",
+                                   "text": mask(f"track set to {track} (risk flags: {sorted(flags) or 'none'}): {reason}"),
+                                   "mentions": "[]", "created_at": now()})])
 
     def save_document(self, demand_id, kind, content, author) -> int:
-        self._demand(demand_id)
+        d = self._demand(demand_id)
+        if d["status"] != "open":
+            raise Refused("closed", f"demand is {d['status']}")
+        content = mask(_norm(content))  # hash what is stored, so exports compare cleanly
         row = self._one("SELECT max(version) FROM documents WHERE demand_id=? AND kind=?", (demand_id, kind))
         version = (row[0] or 0) + 1
         self._commit("document", [self._ins("documents", {
@@ -123,6 +184,7 @@ class Service:
         d = self._demand(demand_id)
         if self.flow.gate_for(d["phase"]) != gate:
             raise Refused("wrong_phase", f"demand is in phase {d['phase']}, not at the {gate} gate")
+        self._choice("verdict", verdict, VERDICTS)
         doc = self.latest_document(demand_id, self.flow.gate_documents[gate])
         if doc is None:
             raise Refused("document_missing", f"no {gate} document to decide on")
@@ -131,26 +193,33 @@ class Service:
             msg = self._one("SELECT * FROM messages WHERE id=?", (message_id,)) if message_id else None
             if (msg is None or msg["kind"] != "operator" or msg["author"] != "operator"
                     or msg["created_at"] <= doc["created_at"]
-                    or (msg["demand_id"] not in (None, demand_id))):
-                raise Refused("not_operator", "approval must cite an operator message sent after the latest version")
+                    or msg["demand_id"] not in (None, demand_id)):
+                raise Refused("not_operator", "the decision must cite an operator message sent after the latest version")
+            if self._one("SELECT 1 FROM decisions WHERE message_id=?", (message_id,)):
+                raise Refused("message_used", "that operator message already backs another decision")
+            if verdict in APPROVED and not _APPROVAL_WORDS.search(msg["text"] or ""):
+                raise Refused("not_an_approval",
+                              "the operator's message does not say they approve; ask them explicitly")
         elif actor == "assistant-proxy" and self.proxy_mode:
             by_proxy = 1
         else:
             raise Refused("not_operator", "only the operator decides gates")
-        if verdict not in ("approved", "rejected", "approved_with_condition"):
-            raise Refused("bad_verdict", verdict)
         if verdict == "approved_with_condition" and not condition:
             raise Refused("condition_missing", "approved_with_condition needs the condition text")
         dec = new_id("dec")
         self._commit("decision", [self._ins("decisions", {
-            "id": dec, "demand_id": demand_id, "gate": gate, "verdict": verdict, "condition": condition,
-            "actor": actor, "by_proxy": by_proxy, "message_id": message_id, "reason": reason, "created_at": now()})])
+            "id": dec, "demand_id": demand_id, "gate": gate, "verdict": verdict,
+            "condition": mask(condition) if condition else None, "actor": actor, "by_proxy": by_proxy,
+            "message_id": message_id, "doc_version": doc["version"], "reason": mask(reason) if reason else None,
+            "created_at": now()})])
         return dec
 
     def _gate_open(self, demand_id, gate) -> bool:
-        row = self._one("SELECT verdict FROM decisions WHERE demand_id=? AND gate=? ORDER BY created_at DESC LIMIT 1",
-                        (demand_id, gate))
-        return bool(row and row[0] in APPROVED)
+        """Open only if the latest decision approved the *latest* version of the gate's document."""
+        row = self._one("SELECT verdict, doc_version FROM decisions WHERE demand_id=? AND gate=? "
+                        "ORDER BY created_at DESC LIMIT 1", (demand_id, gate))
+        doc = self.latest_document(demand_id, self.flow.gate_documents[gate])
+        return bool(row and doc and row["verdict"] in APPROVED and row["doc_version"] == doc["version"])
 
     def advance_phase(self, demand_id, actor) -> str:
         d = self._demand(demand_id)
@@ -160,7 +229,7 @@ class Service:
             raise Refused("track_missing", "set the track before leaving the interview")
         gate = self.flow.gate_for(d["phase"])
         if gate and not self._gate_open(demand_id, gate):
-            raise Refused("gate_pending", f"the {gate} gate needs the operator's approval")
+            raise Refused("gate_pending", f"the {gate} gate needs the operator's approval of the latest version")
         if d["phase"] == "execution":
             tasks = self.store.conn.execute("SELECT column_name FROM cards WHERE demand_id=? AND level='task'",
                                             (demand_id,)).fetchall()
@@ -183,18 +252,33 @@ class Service:
     def create_card(self, demand_id, level, title, parent_id=None, assignee=None, complexity=None, impact=None,
                     risk=None, risk_dimension=None, justification=None, priority=0) -> str:
         self._demand(demand_id)
+        self._choice("level", level, LEVELS)
+        for name, v in (("complexity", complexity), ("impact", impact), ("risk", risk)):
+            self._choice(name, v, SCORES)
         if level == "subtask" and any(v is not None for v in (complexity, impact, risk)):
             raise Refused("subtask_no_score", "subtasks have no complexity/impact/risk of their own")
+        if assignee is not None and assignee not in self.flow.agents:
+            raise Refused("invalid", f"unknown assignee {assignee!r}")
+        if parent_id is not None:
+            parent = self._card(parent_id)
+            if parent["demand_id"] != demand_id:
+                raise Refused("invalid", "parent card belongs to another demand")
         cid = new_id(level[:3])
         self._commit("card", [self._ins("cards", {
-            "id": cid, "demand_id": demand_id, "parent_id": parent_id, "level": level, "title": title,
+            "id": cid, "demand_id": demand_id, "parent_id": parent_id, "level": level, "title": mask(title),
             "column_name": "planned", "assignee": assignee, "complexity": complexity, "impact": impact, "risk": risk,
-            "risk_dimension": risk_dimension, "justification": justification, "priority": priority,
-            "created_at": now()})])
+            "risk_dimension": risk_dimension, "justification": mask(justification) if justification else None,
+            "priority": int(priority or 0), "created_at": now()})])
         return cid
 
-    def _evidence_kinds(self, card_id) -> dict:
-        rows = self.store.conn.execute("SELECT kind, count(*) FROM evidence WHERE card_id=? GROUP BY kind", (card_id,))
+    def _entered_at(self, card_id, column) -> float:
+        row = self._one("SELECT max(created_at) FROM transitions WHERE card_id=? AND to_state=?", (card_id, column))
+        return row[0] or 0.0
+
+    def _fresh_evidence(self, card_id, since: float) -> dict:
+        """Only evidence recorded after the card entered its current column counts (no stale scans or commits)."""
+        rows = self.store.conn.execute(
+            "SELECT kind, count(*) FROM evidence WHERE card_id=? AND created_at>=? GROUP BY kind", (card_id, since))
         return {r[0]: r[1] for r in rows}
 
     def move_card(self, card_id, to_column, actor, reason=None) -> None:
@@ -212,13 +296,16 @@ class Service:
         forward = cols.index(to_column) == cols.index(frm) + 1
         if not (forward or backward):
             raise Refused("illegal_move", f"{frm} -> {to_column} is not allowed")
+        allowed = MOVE_ROLES.get((frm, to_column), set())
+        if actor not in allowed:
+            raise Refused("wrong_role", f"{actor} cannot move a card {frm} -> {to_column} (allowed: {sorted(allowed)})")
         if forward:
-            ev = self._evidence_kinds(card_id)
+            ev = self._fresh_evidence(card_id, self._entered_at(card_id, frm))
             if frm == "dev" and not ev.get("commit"):
-                raise Refused("missing_evidence", "a commit must be recorded before security")
+                raise Refused("missing_evidence", "a commit must be recorded in this pass before security")
             if frm == "security":
                 if not ev.get("security_scan"):
-                    raise Refused("missing_evidence", "a security scan must be recorded before QA")
+                    raise Refused("missing_evidence", "a security scan of this delivery is required before QA")
                 if ev.get("finding_blocking", 0) > ev.get("finding_resolved", 0):
                     raise Refused("missing_evidence", "a blocking security finding is still open")
             if frm == "qa":
@@ -230,27 +317,67 @@ class Service:
                 missing = [k for k in need if not ev.get(k)]
                 if missing:
                     raise Refused("missing_evidence", f"missing {missing}")
-        self._commit("transition", [
-            {"op": "update", "table": "cards", "set": {"column_name": to_column}, "where": {"id": card_id}},
-            self._ins("transitions", {"demand_id": card["demand_id"], "card_id": card_id, "from_state": frm,
-                                      "to_state": to_column, "actor": actor, "reason": reason, "created_at": now()})])
+                open_subs = self._one("SELECT count(*) FROM cards WHERE parent_id=? AND level='subtask' "
+                                      "AND column_name!='done'", (card_id,))[0]
+                if open_subs:
+                    raise Refused("subtasks_open", f"{open_subs} subtask(s) are not done")
+        ops = [{"op": "update", "table": "cards", "set": {"column_name": to_column}, "where": {"id": card_id}},
+               self._ins("transitions", {"demand_id": card["demand_id"], "card_id": card_id, "from_state": frm,
+                                         "to_state": to_column, "actor": actor,
+                                         "reason": mask(reason) if reason else None, "created_at": now()})]
+        self._commit("transition", ops)
+        if backward:
+            for (crit_id,) in self.store.conn.execute("SELECT id FROM criteria WHERE card_id=? AND status='verified'",
+                                                      (card_id,)).fetchall():
+                self._commit("criterion", [{"op": "update", "table": "criteria",
+                                            "set": {"status": "open", "evidence_id": None, "updated_at": now()},
+                                            "where": {"id": crit_id}}])
 
     def add_criterion(self, demand_id, source, text, card_id=None) -> str:
+        self._demand(demand_id)
+        self._choice("source", source, CRITERION_SOURCES)
+        if card_id is not None and self._card(card_id)["demand_id"] != demand_id:
+            raise Refused("invalid", "card belongs to another demand")
         cid = new_id("crt")
         self._commit("criterion", [self._ins("criteria", {"id": cid, "demand_id": demand_id, "card_id": card_id,
-                                                           "source": source, "text": text, "status": "open",
+                                                           "source": source, "text": mask(text), "status": "open",
                                                            "updated_at": now()})])
         return cid
 
     def set_criterion(self, criterion_id, status, evidence_id, actor) -> None:
-        if status == "verified" and not evidence_id:
-            raise Refused("missing_evidence", "a verified criterion needs evidence")
+        self._choice("status", status, CRITERION_STATUS)
+        crit = self._one("SELECT * FROM criteria WHERE id=?", (criterion_id,))
+        if crit is None:
+            raise Refused("invalid", f"no criterion {criterion_id}")
+        if actor != "qa-agent":
+            raise Refused("wrong_role", "only the qa-agent sets acceptance criteria")
+        if status == "verified":
+            if not evidence_id:
+                raise Refused("missing_evidence", "a verified criterion needs evidence")
+            ev = self._one("SELECT card_id, demand_id, kind FROM evidence WHERE id=?", (evidence_id,))
+            if ev is None or ev["demand_id"] != crit["demand_id"] or (crit["card_id"] and ev["card_id"] != crit["card_id"]):
+                raise Refused("missing_evidence", "the evidence does not exist or belongs to another card")
+            if ev["kind"] != "test_result":
+                raise Refused("missing_evidence", "criteria are verified with test_result evidence")
         self._commit("criterion", [{"op": "update", "table": "criteria",
                                     "set": {"status": status, "evidence_id": evidence_id, "updated_at": now()},
                                     "where": {"id": criterion_id}}])
 
-    def add_evidence(self, demand_id, kind, data, card_id=None, commit_sha=None) -> str:
-        raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+    def add_evidence(self, demand_id, kind, data, card_id=None, commit_sha=None, author=None) -> str:
+        self._demand(demand_id)
+        roles = EVIDENCE_ROLES.get(kind)
+        if roles is not None and author not in roles:
+            raise Refused("wrong_role", f"{kind} evidence is recorded by {sorted(roles)}, not {author!r}")
+        if card_id is not None and self._card(card_id)["demand_id"] != demand_id:
+            raise Refused("invalid", "card belongs to another demand")
+        if isinstance(data, str):
+            raw = mask(data).encode("utf-8")
+        else:
+            raw = bytes(data)
+            try:
+                raw = mask(raw.decode("utf-8")).encode("utf-8")
+            except UnicodeDecodeError:
+                pass  # binary evidence is stored as-is (not masked)
         limit = int(os.environ.get("NUSM_EVIDENCE_MAX", DEFAULT_EVIDENCE_MAX))
         packed = zlib.compress(raw, 9)
         truncated = 0
@@ -262,18 +389,22 @@ class Service:
         self._commit("evidence", [self._ins("evidence", {
             "id": eid, "demand_id": demand_id, "card_id": card_id, "kind": kind, "data": packed, "size": len(raw),
             "sha256": hashlib.sha256(raw).hexdigest(), "truncated": truncated, "commit_sha": commit_sha,
-            "created_at": now()})])
+            "author": author, "created_at": now()})])
         return eid
 
     def read_evidence(self, evidence_id) -> bytes:
         row = self._one("SELECT data FROM evidence WHERE id=?", (evidence_id,))
+        if row is None:
+            raise Refused("invalid", f"no evidence {evidence_id}")
         return zlib.decompress(row[0])
 
     # ---- claims, runs, checkpoints -------------------------------------------------------
     def add_claim(self, demand_id, agent, claim, kind, ref) -> str:
+        self._demand(demand_id)
+        self._choice("kind", kind, CLAIM_KINDS)
         cid = new_id("clm")
         self._commit("claim", [self._ins("claims", {"id": cid, "demand_id": demand_id, "agent": agent,
-                                                     "claim": claim, "kind": kind, "ref": ref})])
+                                                     "claim": mask(claim), "kind": kind, "ref": ref})])
         return cid
 
     def record_run(self, agent, status="ok", **usage) -> int:
@@ -285,9 +416,10 @@ class Service:
         return self._commit("run", [self._ins("runs", row)])["rowids"][0]
 
     def record_checkpoint(self, event, session_id=None, tool=None, detail=None) -> None:
+        detail = mask_detail(detail or {})
         self._commit("checkpoint", [self._ins("checkpoints", {
             "session_id": session_id, "event": event, "tool": tool,
-            "detail": json.dumps(detail or {}, ensure_ascii=False), "created_at": now()})])
+            "detail": json.dumps(detail, ensure_ascii=False), "created_at": now()})])
 
     def bind_session(self, session_id, agent, demand_id, card_id=None) -> None:
         if agent not in self.flow.agents:
@@ -318,3 +450,9 @@ class Service:
                                            "scope": json.dumps(scope), "count": total, "created_at": now()}))
         self._commit("deletion", ops)
         return total
+
+
+def mask_detail(detail):
+    """Mask strings inside a checkpoint detail *before* JSON serialisation (never mask JSON text)."""
+    from .redact import mask_obj
+    return mask_obj(detail)

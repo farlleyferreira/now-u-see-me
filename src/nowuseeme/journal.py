@@ -1,7 +1,8 @@
 """Write-ahead JSON journal: every write lands on disk as JSON before reaching SQLite.
 
-Pure Python, no LLM. Files are written atomically (tmp + fsync + os.replace), replayed in order,
-applied at most once (idempotency key) and quarantined when corrupted.
+Pure Python, no LLM. Files are written atomically (tmp + fsync + os.replace), applied at most once
+(idempotency key, result stored by key) and quarantined only when corrupted or semantically invalid.
+A busy/locked database never quarantines: the entry stays and is retried.
 """
 from __future__ import annotations
 
@@ -18,11 +19,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import paths
-from .apply import ApplyError, apply
-from .redact import mask
+from .apply import ApplyError, TransientError, apply
 from .store import Store
 
 _seq = itertools.count(1)
+
+
+class Conflict(Exception):
+    """Our own entry violated a uniqueness/check constraint (e.g. a concurrent writer won)."""
 
 
 @dataclass
@@ -31,13 +35,12 @@ class ReplayResult:
     skipped: int = 0
     quarantined: list = field(default_factory=list)
     results: dict = field(default_factory=dict)
+    pending: int = 0
 
 
 def _encode(v):
     if isinstance(v, (bytes, bytearray)):
         return {"__b64__": base64.b64encode(bytes(v)).decode("ascii")}
-    if isinstance(v, str):
-        return mask(v)
     if isinstance(v, dict):
         return {k: _encode(x) for k, x in v.items()}
     if isinstance(v, list):
@@ -51,6 +54,7 @@ def _digest(entry: dict) -> str:
 
 
 def record(kind: str, ops: list, *, key: str | None = None, directory: Path | None = None) -> Path:
+    """Callers mask free text before calling (see service.py); ids, paths and hashes are stored as given."""
     directory = Path(directory or paths.journal_dir())
     directory.mkdir(parents=True, exist_ok=True)
     seq = next(_seq)
@@ -69,13 +73,41 @@ def record(kind: str, ops: list, *, key: str | None = None, directory: Path | No
     return final
 
 
-def _quarantine(p: Path, reason: str, result: ReplayResult) -> None:
+def _quarantine(p: Path, reason: str, result: ReplayResult | None = None) -> Path | None:
     q = paths.quarantine_dir()
     q.mkdir(parents=True, exist_ok=True)
     target = q / p.name
-    shutil.move(str(p), str(target))
-    (q / (p.name + ".reason.txt")).write_text(reason, encoding="utf-8")
-    result.quarantined.append(target)
+    n = 1
+    while target.exists():
+        target = q / f"{p.stem}.{n}{p.suffix}"
+        n += 1
+    try:
+        shutil.move(str(p), str(target))
+    except FileNotFoundError:
+        return None  # another process handled it
+    (q / (target.name + ".reason.txt")).write_text(reason, encoding="utf-8")
+    if result is not None:
+        result.quarantined.append(target)
+    return target
+
+
+def _remove(p: Path) -> None:
+    for _ in range(5):
+        try:
+            p.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError:  # Windows: another process may hold it open for a moment
+            time.sleep(0.05)
+    # leave it; replay is idempotent and skips it by key
+
+
+def _load(p: Path) -> dict:
+    entry = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(entry, dict) or entry.get("sha256") != _digest(entry):
+        raise ValueError("sha256 mismatch")
+    return entry
 
 
 def replay(store: Store, directory: Path | None = None) -> ReplayResult:
@@ -85,14 +117,17 @@ def replay(store: Store, directory: Path | None = None) -> ReplayResult:
         return result
     for p in sorted(directory.glob("*.json")):
         try:
-            entry = json.loads(p.read_text(encoding="utf-8"))
-            if not isinstance(entry, dict) or entry.get("sha256") != _digest(entry):
-                raise ValueError("sha256 mismatch")
+            entry = _load(p)
+        except FileNotFoundError:
+            continue  # handled by a concurrent process
         except (ValueError, OSError) as exc:
             _quarantine(p, f"unreadable entry: {exc}", result)
             continue
         try:
             res = apply(store, entry)
+        except TransientError:
+            result.pending += 1
+            break  # keep order: stop here, retry on the next replay
         except (ApplyError, sqlite3.Error, KeyError, TypeError) as exc:
             _quarantine(p, f"apply failed: {exc}", result)
             continue
@@ -101,23 +136,26 @@ def replay(store: Store, directory: Path | None = None) -> ReplayResult:
             result.skipped += 1
         else:
             result.applied += 1
-        p.unlink()
+        _remove(p)
     return result
 
 
 def commit(store: Store, kind: str, ops: list, key: str | None = None) -> dict:
-    """Journal then apply. Returns the apply result for this entry."""
+    """Journal then apply *this* entry only. Other pending entries are left to replay().
+
+    Raises Conflict when the entry itself violates a constraint (it is discarded, nothing changed),
+    TransientError when the database is busy (the entry stays on disk and is applied later).
+    """
     key = key or uuid.uuid4().hex
-    record(kind, ops, key=key)
-    res = replay(store)
-    if key in res.results:
-        return res.results[key]
-    for q in res.quarantined:
-        try:
-            qkey = json.loads(q.read_text(encoding="utf-8")).get("key")
-        except (ValueError, OSError):
-            qkey = None
-        if qkey == key:
-            reason = (q.parent / (q.name + ".reason.txt")).read_text(encoding="utf-8")
-            raise ApplyError(reason)
-    raise ApplyError("entry not applied")
+    p = record(kind, ops, key=key)
+    entry = _load(p)
+    try:
+        res = apply(store, entry)
+    except sqlite3.IntegrityError as exc:
+        _remove(p)
+        raise Conflict(str(exc)) from exc
+    except ApplyError as exc:
+        _quarantine(p, f"apply failed: {exc}")
+        raise
+    _remove(p)
+    return res

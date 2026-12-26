@@ -17,14 +17,14 @@ def compute(store: Store, demand_id: str) -> dict:
     for a, b in zip(phase_rows, phase_rows[1:]):
         durations[a["to_state"]] = durations.get(a["to_state"], 0.0) + (b["created_at"] - a["created_at"])
 
+    # Human wait: from the document version the operator decided on being saved, to that decision.
     human_wait = None
-    entered = {r["to_state"]: r["created_at"] for r in phase_rows}
-    for gate_phase, gate in (("prd_review", "prd"), ("trd_review", "trd"), ("summary_review", "summary")):
-        if gate_phase in entered:
-            dec = c.execute("SELECT min(created_at) FROM decisions WHERE demand_id=? AND gate=? AND created_at>=?",
-                            (demand_id, gate, entered[gate_phase])).fetchone()[0]
-            if dec is not None:
-                human_wait = (human_wait or 0.0) + (dec - entered[gate_phase])
+    for dec in c.execute("SELECT gate, doc_version, created_at FROM decisions WHERE demand_id=? AND by_proxy=0",
+                         (demand_id,)).fetchall():
+        doc = c.execute("SELECT created_at FROM documents WHERE demand_id=? AND kind=? AND version=?",
+                        (demand_id, dec["gate"], dec["doc_version"])).fetchone()
+        if doc is not None:
+            human_wait = (human_wait or 0.0) + max(0.0, dec["created_at"] - doc[0])
 
     card_tr = c.execute("SELECT card_id, from_state, to_state FROM transitions WHERE demand_id=? AND card_id IS NOT NULL",
                         (demand_id,)).fetchall()
@@ -40,8 +40,8 @@ def compute(store: Store, demand_id: str) -> dict:
         claims[r["agent"]][r["v"]] = r["n"]
 
     tokens = None
-    runs = c.execute("SELECT agent, sum(coalesce(input_tokens,0)) i, sum(coalesce(output_tokens,0)) o, "
-                     "sum(coalesce(cache_read,0)) cr, sum(coalesce(cache_write,0)) cw, count(*) n "
+    runs = c.execute("SELECT agent, sum(input_tokens) i, sum(output_tokens) o, "
+                     "sum(cache_read) cr, sum(cache_write) cw, count(*) n "
                      "FROM runs WHERE demand_id=? GROUP BY agent", (demand_id,)).fetchall()
     if runs:
         tokens = {r["agent"]: {"input": r["i"], "output": r["o"], "cache_read": r["cr"], "cache_write": r["cw"],
@@ -60,7 +60,7 @@ def compute(store: Store, demand_id: str) -> dict:
         "claims": {a: dict(v) for a, v in claims.items()} or None,
         "tokens": tokens,
         "operational_failures": fails.get("operational_failure", 0) if runs else None,
-        "quality_failures": fails.get("quality_failure", 0) if runs else None,
+        "quality_failures": dev_qa + sec_ret,  # rework: cards sent back to dev by QA or security
         "by_proxy_decisions": proxy,
     }
 
@@ -86,7 +86,7 @@ def render_markdown(data: dict) -> str:
     out += ["", f"- Human wait at gates (s): {_fmt(data['human_wait_s'])}",
             f"- Dev ↔ QA loops: {data['dev_qa_loops']}", f"- Security returns to dev: {data['security_returns']}",
             f"- First-pass yield in QA: {_fmt(data['fpy'])}",
-            f"- Operational failures: {_fmt(data['operational_failures'])} · Quality failures: {_fmt(data['quality_failures'])}",
+            f"- Operational failures (crash/limit/timeout): {_fmt(data['operational_failures'])} · Quality failures (rework): {_fmt(data['quality_failures'])}",
             "", "## Verified claims", "", "| Agent | verified | contradicted | unverifiable | no_evidence | unchecked |",
             "|---|---|---|---|---|---|"]
     for agent, v in (data["claims"] or {}).items():
@@ -96,7 +96,7 @@ def render_markdown(data: dict) -> str:
         out.append(f"| {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
     out += ["", "## Tokens", "", "| Agent | calls | input | output | cache read | cache write |", "|---|---|---|---|---|---|"]
     for agent, v in (data["tokens"] or {}).items():
-        out.append(f"| {agent} | {v['calls']} | {v['input']} | {v['output']} | {v['cache_read']} | {v['cache_write']} |")
+        out.append(f"| {agent} | {v['calls']} | {_fmt(v['input'])} | {_fmt(v['output'])} | {_fmt(v['cache_read'])} | {_fmt(v['cache_write'])} |")
     if not data["tokens"]:
         out.append(f"| {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
     out += ["", "## Methodology & limitations", "",
