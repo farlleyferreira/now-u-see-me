@@ -1,0 +1,79 @@
+"""Context packets: what each agent sees for one task, assembled from the database."""
+from __future__ import annotations
+
+import json
+
+from .store import Store
+
+HONESTY_RULES = (
+    "Honesty rules (non-negotiable):\n"
+    "- Never invent facts. Every factual claim carries evidence (file:line, commit, test, criterion id) "
+    "and is registered with nusm_add_claim.\n"
+    "- If something is missing, look it up with nusm_context/nusm_read_thread or ask; never assume.\n"
+    "- Do not agree with the operator when the evidence says otherwise; say so with the evidence.\n"
+    "- Never widen scope without an approved decision. A direct question to you is not an authorization."
+)
+PROJECT_DOC_CHARS = 4000
+
+
+def build(store: Store, demand_id: str, agent: str, card_id: str | None = None, profile_text: str = "",
+          recent_limit: int = 20) -> dict:
+    c = store.conn
+    packet: dict = {"fixed": {"profile": profile_text, "honesty": HONESTY_RULES}}
+
+    project = {}
+    for kind in ("prd_agent", "trd_agent", "summary"):
+        row = c.execute("SELECT version, sha256, content FROM documents WHERE demand_id=? AND kind=? "
+                        "ORDER BY version DESC LIMIT 1", (demand_id, kind)).fetchone()
+        if row:
+            project[kind] = {"version": row["version"], "sha256": row["sha256"],
+                             "excerpt": row["content"][:PROJECT_DOC_CHARS]}
+    d = c.execute("SELECT title, phase, track, branch FROM demands WHERE id=?", (demand_id,)).fetchone()
+    project["demand"] = dict(d) if d else {}
+    packet["project"] = project
+
+    task: dict = {}
+    if card_id:
+        card = c.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+        if card:
+            task["card"] = {k: card[k] for k in ("id", "level", "title", "column_name", "assignee", "complexity",
+                                                 "impact", "risk", "risk_dimension", "justification")}
+            if card["parent_id"]:
+                parent = c.execute("SELECT title FROM cards WHERE id=?", (card["parent_id"],)).fetchone()
+                task["parent_title"] = parent[0] if parent else None
+            task["criteria"] = [dict(r) for r in c.execute(
+                "SELECT id, source, text, status FROM criteria WHERE card_id=? ORDER BY updated_at", (card_id,))]
+    task["conditions"] = [r[0] for r in c.execute(
+        "SELECT condition FROM decisions WHERE demand_id=? AND verdict='approved_with_condition' ORDER BY created_at",
+        (demand_id,))]
+    packet["task"] = task
+
+    rows = c.execute("SELECT id, author, kind, text, mentions, created_at FROM messages WHERE demand_id=? "
+                     "ORDER BY id DESC", (demand_id,)).fetchall()
+    recent = []
+    for r in rows:
+        mentions = json.loads(r["mentions"] or "[]")
+        if agent in mentions or r["kind"] in ("operator", "system") or r["author"] == agent:
+            recent.append({"id": r["id"], "author": r["author"], "kind": r["kind"], "text": r["text"]})
+        if len(recent) >= recent_limit:
+            break
+    packet["recent"] = list(reversed(recent))
+    packet["refs"] = [dict(r) for r in c.execute(
+        "SELECT id, kind, commit_sha, truncated FROM evidence WHERE card_id=? ORDER BY created_at", (card_id,))] \
+        if card_id else []
+    return packet
+
+
+def render(packet: dict) -> str:
+    out = ["# Fixed", packet["fixed"]["profile"], "", packet["fixed"]["honesty"], "", "# Project"]
+    for k, v in packet["project"].items():
+        out.append(f"## {k}")
+        out.append(json.dumps(v, ensure_ascii=False, indent=2) if not isinstance(v, str) else v)
+    out += ["", "# Task", json.dumps(packet["task"], ensure_ascii=False, indent=2), "", "# Recent thread"]
+    for m in packet["recent"]:
+        out.append(f"- [{m['id']}] {m['author']} ({m['kind']}): {m['text']}")
+    out += ["", "# Evidence refs (fetch content on demand)"]
+    for r in packet["refs"]:
+        out.append(f"- {r['id']} {r['kind']}" + (f" commit={r['commit_sha']}" if r["commit_sha"] else "")
+                   + (" TRUNCATED" if r["truncated"] else ""))
+    return "\n".join(out)
