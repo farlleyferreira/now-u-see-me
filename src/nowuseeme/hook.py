@@ -7,6 +7,8 @@ import shlex
 import subprocess
 from pathlib import Path
 
+from .redact import mask
+
 _GIT = re.compile(r"(?:^|[;&|]\s*|\s)git(?:\.exe)?\b(?P<rest>[^;&|]*)")
 _MUTATING_ON_MAIN = {"commit", "merge", "rebase", "reset", "cherry-pick", "revert", "am"}
 _PROTECTED = {"main", "master"}
@@ -94,7 +96,12 @@ def handle(payload: dict, service, git_branch=current_branch) -> dict | None:
     agent = os.environ.get("NUSM_AGENT", "unknown")
     demand = os.environ.get("NUSM_DEMAND") or None
     if event == "pre_llm_call" and extra.get("user_message") and agent in ("unknown", "operator-session"):
-        service.record_operator_message(str(extra["user_message"]), session_id=session, demand_id=demand)
+        text = str(extra["user_message"])
+        last = service.store.conn.execute(
+            "SELECT text FROM messages WHERE kind='operator' AND session_id IS ? ORDER BY id DESC LIMIT 1",
+            (session,)).fetchone()
+        if not last or last[0] != mask(text):  # pre_llm_call fires on every model call of the same turn
+            service.record_operator_message(text, session_id=session, demand_id=demand)
     elif event == "post_api_request" and isinstance(extra.get("usage"), dict):
         u = extra["usage"]
         service.record_run(agent, demand_id=demand, session_id=session, provider=extra.get("provider"),

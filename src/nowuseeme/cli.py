@@ -40,6 +40,15 @@ def _parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("uninstall")
     sp.add_argument("--yes", action="store_true")
     sp.add_argument("--json", action="store_true")
+    sp = sub.add_parser("install", help="install the runtime adapter")
+    sp.add_argument("runtime", choices=["hermes"])
+    sp = sub.add_parser("run-agent", help="run one agent on one task in a fresh window")
+    sp.add_argument("agent")
+    sp.add_argument("--demand", required=True)
+    sp.add_argument("--task", required=True)
+    sp.add_argument("--card")
+    sp.add_argument("--cwd")
+    sp.add_argument("--json", action="store_true")
     return p
 
 
@@ -118,6 +127,17 @@ def _run(args) -> int:
         info = uninstall.run(yes=True)
         _out(args, info, "uninstalled" if info.get("package_removed") else "data removed; package removal failed")
         return 0 if info.get("package_removed") else 1
+    if args.cmd == "install":
+        from .adapters import hermes
+        for step in hermes.install():
+            print(step)
+        return 0
+    if args.cmd == "run-agent":
+        from .adapters import hermes
+        svc = open_service()
+        res = hermes.run_agent(svc, args.demand, args.agent, args.task, args.card, args.cwd)
+        _out(args, res, res["output"])
+        return 0 if res["ok"] else 1
     return 2
 
 
