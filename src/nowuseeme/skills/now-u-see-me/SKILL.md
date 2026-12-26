@@ -32,7 +32,11 @@ the `nusm_*` MCP tools. Everything lives in the Now U See Me database.
   approve, approve with a condition, or reject.
 - After the operator answers, find the id of that operator message with `nusm_read_thread` (author `operator`) and
   record it: `nusm_decide(demand_id, gate, verdict, actor="operator", message_id=<id>, condition=...)`.
-  Never record a decision the operator did not give. The system refuses forged approvals.
+  Never record a decision the operator did not give. The system refuses forged approvals, messages that do not
+  actually say yes, and messages already used for another decision. If refused, ask the operator to answer explicitly.
+- In this host session you may only use: nusm_register_project, nusm_open_demand, nusm_post (author="host"),
+  nusm_read_thread, nusm_decide (actor="operator"), nusm_export_documents, nusm_report, nusm_context.
+  Everything else belongs to the agents and is blocked here.
 
 ## Execution
 - For each task card, run the assigned agent with `--card <card_id>`; the chain is developer → security → qa, with

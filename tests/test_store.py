@@ -35,6 +35,30 @@ class StoreTest(TempHome):
         self.assertEqual(s.schema_version(), SCHEMA_VERSION)
         self.assertTrue(any(paths.backups_dir().glob("*pre-migrate*.db")))
 
+    def test_upgrade_v1_database(self):
+        db = paths.db_path()
+        db.parent.mkdir(parents=True, exist_ok=True)
+        raw = sqlite3.connect(db)
+        raw.executescript("""
+            CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+            INSERT INTO meta VALUES('schema_version','1');
+            CREATE TABLE demands(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, track TEXT,
+              phase TEXT NOT NULL, status TEXT NOT NULL, branch TEXT, created_at REAL NOT NULL, closed_at REAL);
+            CREATE TABLE decisions(id TEXT PRIMARY KEY, demand_id TEXT NOT NULL, gate TEXT NOT NULL, verdict TEXT NOT NULL,
+              condition TEXT, actor TEXT NOT NULL, by_proxy INTEGER NOT NULL DEFAULT 0, message_id INTEGER, reason TEXT,
+              created_at REAL NOT NULL);
+            CREATE TABLE evidence(id TEXT PRIMARY KEY, demand_id TEXT NOT NULL, card_id TEXT, kind TEXT NOT NULL,
+              data BLOB NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, truncated INTEGER NOT NULL DEFAULT 0,
+              commit_sha TEXT, created_at REAL NOT NULL);
+            CREATE TABLE applied(key TEXT PRIMARY KEY, applied_at REAL NOT NULL);
+            INSERT INTO demands VALUES('d','p','t',NULL,'interview','open',NULL,0,NULL);
+        """)
+        raw.close()
+        s = Store(db, backup_dir=paths.backups_dir())
+        self.assertEqual(s.schema_version(), SCHEMA_VERSION)
+        self.assertEqual(s.conn.execute("SELECT risk_flags FROM demands").fetchone()[0], "[]")
+        s.close()
+
     def test_integrity_ok(self):
         self.assertTrue(Store(paths.db_path()).integrity_ok())
 

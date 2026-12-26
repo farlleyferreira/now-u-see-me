@@ -8,7 +8,18 @@ import uuid
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+# Upgrades applied in order to databases created by older versions (schema.sql always holds the latest shape).
+_UPGRADES = {
+    2: [
+        "ALTER TABLE demands ADD COLUMN risk_flags TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE decisions ADD COLUMN doc_version INTEGER",
+        "ALTER TABLE evidence ADD COLUMN author TEXT",
+        "ALTER TABLE applied ADD COLUMN result TEXT",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_decisions_message ON decisions(message_id) WHERE message_id IS NOT NULL",
+    ],
+}
 
 
 def new_id(prefix: str) -> str:
@@ -76,6 +87,10 @@ class Store:
             dst.close()
         sql = resources.files("nowuseeme").joinpath("schema.sql").read_text(encoding="utf-8")
         with self.write() as c:
+            if current >= 1:
+                for version in range(current + 1, SCHEMA_VERSION + 1):
+                    for stmt in _UPGRADES.get(version, []):
+                        c.execute(stmt)
             for stmt in sql.split(";"):
                 if stmt.strip():
                     c.execute(stmt)

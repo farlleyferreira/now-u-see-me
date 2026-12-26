@@ -26,6 +26,12 @@ only through the `nusm_*` MCP tools. Nothing you "remember" counts unless it is 
 - Never `git push`. Never commit, merge, rebase or reset on `main`/`master`; work on the demand branch `nusm/<demand>`
   and the task worktree. History rewrites need the operator's approval.
 - Only the `manager-agent` deletes data, and only on an explicit operator order.
+- Always pass your own name as `author`/`actor`/`agent`. Acting as another agent is blocked. Evidence is recorded by
+  its owner: commit → developer, security_scan/findings → security, test_result → qa, validations → architect/product.
+- Only evidence recorded in the current pass counts: after a card comes back to dev, a new commit, a new scan and new
+  test results are required. A returned card's criteria are reopened.
+- A new version of a gated document (PRD, TRD, summary) reopens its gate; the operator must approve again.
+- Never write inside the Now U See Me data folder; the kit writes it.
 
 ## Where problems go
 | Situation | Destination |
