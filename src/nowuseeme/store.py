@@ -1,0 +1,78 @@
+"""SQLite store: the single source of truth."""
+from __future__ import annotations
+
+import contextlib
+import sqlite3
+import time
+import uuid
+from importlib import resources
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def now() -> float:
+    return time.time()
+
+
+class Store:
+    def __init__(self, path: Path, backup_dir: Path | None = None):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(self.path), isolation_level=None, timeout=30)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.execute("PRAGMA busy_timeout=30000")
+        self.migrate(backup_dir)
+
+    def close(self) -> None:
+        self.conn.close()
+
+    @contextlib.contextmanager
+    def write(self):
+        """Single-writer transaction (BEGIN IMMEDIATE)."""
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield self.conn
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        else:
+            self.conn.execute("COMMIT")
+
+    def schema_version(self) -> int:
+        try:
+            row = self.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        except sqlite3.OperationalError:
+            return 0
+        return int(row[0]) if row else 0
+
+    def migrate(self, backup_dir: Path | None = None) -> None:
+        current = self.schema_version()
+        if current == SCHEMA_VERSION:
+            return
+        if current > SCHEMA_VERSION:
+            raise RuntimeError(f"database schema v{current} is newer than this version (v{SCHEMA_VERSION})")
+        has_data = self.conn.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0] > 0
+        if has_data and backup_dir is not None:
+            backup_dir = Path(backup_dir)
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            target = backup_dir / f"nowuseeme-v{current}-pre-migrate-{int(time.time())}.db"
+            dst = sqlite3.connect(str(target))
+            with dst:
+                self.conn.backup(dst)
+            dst.close()
+        sql = resources.files("nowuseeme").joinpath("schema.sql").read_text(encoding="utf-8")
+        with self.write() as c:
+            for stmt in sql.split(";"):
+                if stmt.strip():
+                    c.execute(stmt)
+            c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+
+    def integrity_ok(self) -> bool:
+        return self.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

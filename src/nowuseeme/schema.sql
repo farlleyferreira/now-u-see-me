@@ -1,0 +1,74 @@
+-- Now U See Me schema v1. All timestamps are unix epoch seconds (REAL).
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+
+CREATE TABLE IF NOT EXISTS projects(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, root TEXT NOT NULL, created_at REAL NOT NULL);
+
+CREATE TABLE IF NOT EXISTS demands(
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL,
+  track TEXT CHECK (track IN ('lean','standard','reinforced')),
+  phase TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open','ready_for_merge','cancelled')),
+  branch TEXT, created_at REAL NOT NULL, closed_at REAL);
+
+CREATE TABLE IF NOT EXISTS messages(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, demand_id TEXT, author TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('message','consult','intervention','handoff','system','operator')),
+  text TEXT NOT NULL, mentions TEXT, session_id TEXT, created_at REAL NOT NULL);
+
+CREATE TABLE IF NOT EXISTS decisions(
+  id TEXT PRIMARY KEY, demand_id TEXT NOT NULL, gate TEXT NOT NULL,
+  verdict TEXT NOT NULL CHECK (verdict IN ('approved','rejected','approved_with_condition')),
+  condition TEXT, actor TEXT NOT NULL, by_proxy INTEGER NOT NULL DEFAULT 0,
+  message_id INTEGER, reason TEXT, created_at REAL NOT NULL);
+
+CREATE TABLE IF NOT EXISTS documents(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, demand_id TEXT NOT NULL, kind TEXT NOT NULL, version INTEGER NOT NULL,
+  content TEXT NOT NULL, sha256 TEXT NOT NULL, author TEXT NOT NULL, created_at REAL NOT NULL,
+  UNIQUE(demand_id, kind, version));
+
+CREATE TABLE IF NOT EXISTS cards(
+  id TEXT PRIMARY KEY, demand_id TEXT NOT NULL, parent_id TEXT,
+  level TEXT NOT NULL CHECK (level IN ('epic','task','subtask')),
+  title TEXT NOT NULL, column_name TEXT NOT NULL, assignee TEXT,
+  complexity TEXT, impact TEXT, risk TEXT, risk_dimension TEXT, justification TEXT,
+  priority INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
+
+CREATE TABLE IF NOT EXISTS criteria(
+  id TEXT PRIMARY KEY, demand_id TEXT NOT NULL, card_id TEXT,
+  source TEXT NOT NULL CHECK (source IN ('prd','trd')), text TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open','verified','failed')), evidence_id TEXT, updated_at REAL NOT NULL);
+
+CREATE TABLE IF NOT EXISTS transitions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, demand_id TEXT NOT NULL, card_id TEXT,
+  from_state TEXT, to_state TEXT NOT NULL, actor TEXT NOT NULL, reason TEXT, created_at REAL NOT NULL);
+
+CREATE TABLE IF NOT EXISTS evidence(
+  id TEXT PRIMARY KEY, demand_id TEXT NOT NULL, card_id TEXT, kind TEXT NOT NULL,
+  data BLOB NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, truncated INTEGER NOT NULL DEFAULT 0,
+  commit_sha TEXT, created_at REAL NOT NULL);
+
+CREATE TABLE IF NOT EXISTS runs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, demand_id TEXT, card_id TEXT, agent TEXT NOT NULL, session_id TEXT,
+  provider TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER, cache_write INTEGER,
+  duration_ms INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('ok','operational_failure','quality_failure')), created_at REAL NOT NULL);
+
+CREATE TABLE IF NOT EXISTS claims(
+  id TEXT PRIMARY KEY, demand_id TEXT NOT NULL, agent TEXT NOT NULL, claim TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('file_line','commit','test','criterion','other')), ref TEXT,
+  verdict TEXT CHECK (verdict IN ('verified','contradicted','unverifiable','no_evidence')), checked_at REAL);
+
+CREATE TABLE IF NOT EXISTS deletions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ordered_by_message INTEGER, executed_by TEXT NOT NULL,
+  scope TEXT NOT NULL, count INTEGER NOT NULL, created_at REAL NOT NULL);
+
+CREATE TABLE IF NOT EXISTS applied(key TEXT PRIMARY KEY, applied_at REAL NOT NULL);
+
+CREATE TABLE IF NOT EXISTS checkpoints(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, event TEXT NOT NULL, tool TEXT, detail TEXT,
+  created_at REAL NOT NULL);
+
+CREATE INDEX IF NOT EXISTS ix_messages_demand ON messages(demand_id, id);
+CREATE INDEX IF NOT EXISTS ix_cards_demand ON cards(demand_id);
+CREATE INDEX IF NOT EXISTS ix_transitions_demand ON transitions(demand_id, id);
