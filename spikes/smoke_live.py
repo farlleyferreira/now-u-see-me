@@ -24,7 +24,7 @@ res = hermes.run_agent(svc, did, "product-agent",
                        "2) post ONE message to the thread with nusm_post (author product-agent) asking the operator "
                        "one interview question about this request and mentioning @scout-agent to map index.html; "
                        "3) register one claim with nusm_add_claim (kind file_line, ref index.html:1) that the button "
-                       "text is Login. Then stop.", cwd=str(repo), timeout=600)
+                       "text is Login. Then stop.", cwd=str(repo), timeout=300)
 print("ok:", res["ok"], "provider:", res["provider"], "secs:", round(time.time() - t, 1))
 print(res["output"][-1500:])
 for r in svc.store.conn.execute("SELECT author, kind, text FROM messages WHERE demand_id=? ORDER BY id", (did,)):

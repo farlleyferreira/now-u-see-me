@@ -16,6 +16,8 @@ from pathlib import Path
 from .. import context, paths, profiles
 
 PROFILE = "nowuseeme"
+MCP_NAME = "nusm"  # tool names become mcp__nusm__<tool>
+LEGACY_MCP_NAMES = ("nowuseeme",)
 CAPABILITIES = {
     "isolated_windows": "supported",
     "event_hooks": "supported",
@@ -100,9 +102,11 @@ def install(runner=subprocess.run) -> list:
                 "Now U See Me: nine-agent team, one thread"], capture_output=True, text=True)
         steps.append("profile created")
     launcher = write_launcher()
-    runner(["hermes", "-p", PROFILE, "mcp", "remove", "nowuseeme"], capture_output=True, text=True, input="y\n")
-    runner(["hermes", "-p", PROFILE, "mcp", "add", "nowuseeme", "--command", _py(), "--args", launcher.as_posix(), "mcp"],
-           capture_output=True, text=True, input="Y\n")
+    sub_kw = dict(capture_output=True, text=True, encoding="utf-8", errors="replace")
+    for name in (MCP_NAME, *LEGACY_MCP_NAMES):
+        runner(["hermes", "-p", PROFILE, "mcp", "remove", name], input="y\n", **sub_kw)
+    runner(["hermes", "-p", PROFILE, "mcp", "add", MCP_NAME, "--command", _py(), "--args", launcher.as_posix(), "mcp"],
+           input="Y\n", **sub_kw)
     steps.append("mcp registered")
     runner(["hermes", "-p", PROFILE, "config", "set", "hooks", json.dumps(hooks_config(launcher))],
            capture_output=True, text=True)

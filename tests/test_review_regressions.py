@@ -305,20 +305,20 @@ class HookBypassTest(unittest.TestCase):
 
 class HookIdentityTest(Base):
     def test_agent_cannot_act_as_another(self):
-        r = hook.decide_tool("mcp__nowuseeme__nusm_add_evidence", {"author": "security-agent"}, None,
+        r = hook.decide_tool("mcp__nusm__nusm_add_evidence", {"author": "security-agent"}, None,
                              "developer-agent")
         self.assertEqual(r["action"], "block")
 
     def test_agents_never_decide(self):
-        r = hook.decide_tool("mcp__nowuseeme__nusm_decide", {"actor": "operator"}, None, "product-agent")
+        r = hook.decide_tool("mcp__nusm__nusm_decide", {"actor": "operator"}, None, "product-agent")
         self.assertEqual(r["action"], "block")
 
     def test_host_session_is_relay_only(self):
-        self.assertEqual(hook.decide_tool("mcp__nowuseeme__nusm_move_card", {"actor": "qa-agent"}, None,
+        self.assertEqual(hook.decide_tool("mcp__nusm__nusm_move_card", {"actor": "qa-agent"}, None,
                                           "operator")["action"], "block")
-        self.assertEqual(hook.decide_tool("mcp__nowuseeme__nusm_post", {"author": "product-agent"}, None,
+        self.assertEqual(hook.decide_tool("mcp__nusm__nusm_post", {"author": "product-agent"}, None,
                                           "operator")["action"], "block")
-        self.assertIsNone(hook.decide_tool("mcp__nowuseeme__nusm_post", {"author": "host"}, None, "operator"))
+        self.assertIsNone(hook.decide_tool("mcp__nusm__nusm_post", {"author": "host"}, None, "operator"))
 
     def test_data_dir_writes_blocked(self):
         r = hook.decide_tool("write_file", {"path": str(paths.journal_dir() / "x.json")}, None, "developer-agent")

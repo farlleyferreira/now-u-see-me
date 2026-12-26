@@ -19,7 +19,7 @@ from .redact import mask
 _PROTECTED = {"main", "master"}
 _MUTATING = {"commit", "merge", "rebase", "reset", "cherry-pick", "revert", "am", "pull", "update-ref"}
 _SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", "{", "}", "`", "$(", "\n"}
-AGENT_TOOLS_PREFIX = "mcp__nowuseeme__"
+AGENT_TOOLS_PREFIXES = ("mcp__nusm__", "mcp__nowuseeme__")
 _ACTOR_FIELDS = ("actor", "author", "agent")
 # MCP tools the operator's own (host) session may call; every other kit tool belongs to the agents.
 HOST_TOOLS = {"nusm_register_project", "nusm_open_demand", "nusm_post", "nusm_read_thread", "nusm_decide",
@@ -197,8 +197,9 @@ def decide_tool(tool: str | None, args, cwd: str | None, agent: str, git_branch=
         if _touches_data_dir(str(args.get("path", ""))):
             return {"action": _BLOCK, "message": "Now U See Me: the kit's data folder is written only by the kit."}
         return None
-    if tool.startswith(AGENT_TOOLS_PREFIX):
-        name = tool[len(AGENT_TOOLS_PREFIX):]
+    prefix = next((p for p in AGENT_TOOLS_PREFIXES if tool.startswith(p)), None)
+    if prefix:
+        name = tool[len(prefix):]
         declared = {f: args.get(f) for f in _ACTOR_FIELDS if args.get(f)}
         if agent == "operator":  # the host session: relay only, never act as an agent
             if name not in HOST_TOOLS:
