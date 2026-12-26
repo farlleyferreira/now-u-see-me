@@ -1,0 +1,118 @@
+import io
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+from nowuseeme import cli, mcp_server
+from nowuseeme.app import open_service
+from tests.support import SRC, TempHome
+
+
+def run_cli(*args, stdin=""):
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    return subprocess.run([sys.executable, "-m", "nowuseeme", *args], input=stdin, capture_output=True, text=True,
+                          env=env, timeout=60)
+
+
+class CliTest(TempHome):
+    def test_cli_exit_codes(self):
+        self.assertEqual(cli.main(["bogus"]), 2)
+        self.assertEqual(cli.main(["status"]), 0)
+
+    def test_cli_json_schema_version(self):
+        r = run_cli("status", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["schema_version"], 1)
+
+    def test_hook_cli_blocks_push(self):
+        payload = {"hook_event_name": "pre_tool_call", "tool_name": "terminal", "cwd": str(self.home),
+                   "tool_input": {"command": "git push origin main"}}
+        r = run_cli("hook", stdin=json.dumps(payload))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["action"], "block")
+
+    def test_doctor_runs(self):
+        r = run_cli("doctor", "--json")
+        self.assertIn(r.returncode, (0, 1))
+        self.assertIn("checks", json.loads(r.stdout))
+
+    def test_uninstall_requires_yes(self):
+        r = run_cli("uninstall", "--json")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("database", json.loads(r.stdout))
+
+
+class McpTest(TempHome):
+    def setUp(self):
+        super().setUp()
+        self.svc = open_service()
+        self.n = 0
+
+    def tearDown(self):
+        self.svc.store.close()
+        super().tearDown()
+
+    def rpc(self, method, params=None):
+        self.n += 1
+        return mcp_server.handle(self.svc, {"jsonrpc": "2.0", "id": self.n, "method": method, "params": params or {}})
+
+    def tool(self, _tool, **args):
+        res = self.rpc("tools/call", {"name": _tool, "arguments": args})
+        text = res["content"][0]["text"]
+        return (json.loads(text) if not res.get("isError") else None), res
+
+    def test_mcp_initialize_and_list(self):
+        self.assertEqual(self.rpc("initialize", {"protocolVersion": "2025-06-18"})["serverInfo"]["name"], "nowuseeme")
+        names = {t["name"] for t in self.rpc("tools/list")["tools"]}
+        self.assertTrue({"nusm_post", "nusm_decide", "nusm_move_card", "nusm_context"} <= names)
+
+    def test_mcp_refusal_is_error(self):
+        out, raw = self.tool("nusm_advance_phase", demand_id="nope", actor="x")
+        self.assertTrue(raw["isError"])
+        self.assertIn("REFUSED(unknown_demand)", raw["content"][0]["text"])
+
+    def test_serve_over_stdio(self):
+        inp = io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
+                          + json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        out = io.StringIO()
+        mcp_server.serve(self.svc, inp, out)
+        lines = out.getvalue().strip().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(json.loads(lines[0])["id"], 1)
+
+    def test_mcp_end_to_end_lean_demand(self):
+        pid = self.tool("nusm_register_project", name="demo", root=str(self.home))[0]["project_id"]
+        did = self.tool("nusm_open_demand", project_id=pid, title="Fix button label")[0]["demand_id"]
+        self.tool("nusm_set_track", demand_id=did, track="lean", actor="product-agent", reason="text only")
+        self.tool("nusm_advance_phase", demand_id=did, actor="product-agent")
+        self.tool("nusm_save_document", demand_id=did, kind="summary", content="# Summary", author="product-agent")
+        _, forged = self.tool("nusm_decide", demand_id=did, gate="summary", verdict="approved", actor="product-agent")
+        self.assertTrue(forged["isError"])
+        mid = self.svc.record_operator_message("approved", "s1", did)  # captured by the runtime hook in production
+        self.tool("nusm_decide", demand_id=did, gate="summary", verdict="approved", actor="operator", message_id=mid)
+        self.tool("nusm_advance_phase", demand_id=did, actor="product-agent")
+        card = self.tool("nusm_create_card", demand_id=did, level="task", title="Label", complexity="low",
+                         impact="low", risk="low")[0]["card_id"]
+        crit = self.tool("nusm_add_criterion", demand_id=did, source="prd", text="Label reads Sign in",
+                         card_id=card)[0]["criterion_id"]
+        self.tool("nusm_move_card", card_id=card, to_column="dev", actor="developer-agent")
+        self.tool("nusm_add_evidence", demand_id=did, kind="commit", data="diff", card_id=card, commit_sha="abc")
+        self.tool("nusm_move_card", card_id=card, to_column="security", actor="developer-agent")
+        self.tool("nusm_add_evidence", demand_id=did, kind="security_scan", data="clean", card_id=card)
+        self.tool("nusm_move_card", card_id=card, to_column="qa", actor="security-agent")
+        ev = self.tool("nusm_add_evidence", demand_id=did, kind="test_result", data="label: passed",
+                       card_id=card)[0]["evidence_id"]
+        self.tool("nusm_set_criterion", criterion_id=crit, status="verified", evidence_id=ev, actor="qa-agent")
+        self.tool("nusm_move_card", card_id=card, to_column="validation", actor="qa-agent")
+        self.tool("nusm_add_evidence", demand_id=did, kind="product_validation", data="ok", card_id=card)
+        self.tool("nusm_move_card", card_id=card, to_column="done", actor="product-agent")
+        out, raw = self.tool("nusm_advance_phase", demand_id=did, actor="manager-agent")
+        self.assertEqual(out, {"phase": "ready_for_merge"}, raw)
+        md = self.tool("nusm_report", demand_id=did)[0]["markdown"]
+        self.assertIn("Cycle report — Fix button label", md)
+
+
+if __name__ == "__main__":
+    unittest.main()
