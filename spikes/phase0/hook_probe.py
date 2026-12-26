@@ -23,5 +23,6 @@ with open(LOG, "a", encoding="utf-8") as f:
 
 if payload.get("hook_event_name") == "pre_tool_call" and payload.get("tool_name") == "terminal":
     cmd = (payload.get("tool_input") or {}).get("command", "")
-    if "git push" in cmd:
+    import re
+    if re.search(r"\bgit\b.*\bpush\b", cmd):
         print(json.dumps({"action": "block", "message": "Now U See Me: agents never push (design §6.5)"}))
