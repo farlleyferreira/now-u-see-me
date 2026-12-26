@@ -37,3 +37,10 @@
 3. Aplicar os achados da revisão independente do código (em andamento).
 4. Rodar as 5 demandas reais (por procuração) e medir custo e intervenções.
 5. Plano v0.x (scout + atlas, board, sessão automática, espelho MCP, Claude Code, Codex).
+
+## Update — independent review addressed
+- All 6 critical, 6 high and 7 medium review findings fixed; 138 tests OK (37 regression tests in `tests/test_review_regressions.py`). Schema v2 with automatic upgrade.
+- MCP server re-registered as `nusm` (tools `mcp__nusm__*`) to bypass the stale gateway entry; no gateway restart needed.
+- Live smoke after the fixes passed (demand `dem_d111527f1a31`): product-agent posted to the thread, mentioned @scout-agent, registered a claim (`index.html:1`); 14 runs with tokens attributed to the agent; 245 checkpoints.
+- Known limit: git called from Python with list-form argv is not seen by the hook.
+- Next: run the 5 real demands (by proxy), then CI/publication prep.
