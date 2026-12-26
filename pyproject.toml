@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "now-u-see-me"
+version = "0.1.0.dev0"
+description = "A runtime-agnostic team of nine AI agents that takes a software demand from interview to ready-for-merge in a single thread."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+
+[project.scripts]
+now-u-see-me = "nowuseeme.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+nowuseeme = ["*.sql", "flows/*.json", "profiles/*.md", "skills/**/*"]
