@@ -1,0 +1,311 @@
+"""Domain service: every mutation is journaled and every rule is enforced here, by code."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import zlib
+
+from . import journal
+from .flow import Flow
+from .store import Store, new_id, now
+
+DEFAULT_EVIDENCE_MAX = 5 * 1024 * 1024
+TRUNC_MARK = b"\n...[truncated by Now U See Me]...\n"
+_MENTION = re.compile(r"@([a-z]+(?:-[a-z]+)*-agent)\b")
+APPROVED = ("approved", "approved_with_condition")
+DEMAND_TABLES = ("messages", "decisions", "documents", "cards", "criteria", "transitions", "evidence", "runs", "claims")
+
+
+class Refused(Exception):
+    def __init__(self, code: str, reason: str):
+        super().__init__(f"{code}: {reason}")
+        self.code = code
+        self.reason = reason
+
+
+class Service:
+    def __init__(self, store: Store, flow: Flow, proxy_mode: bool = False):
+        self.store = store
+        self.flow = flow
+        self.proxy_mode = proxy_mode
+
+    # ---- helpers -------------------------------------------------------------------------
+    def _one(self, sql, args=()):
+        return self.store.conn.execute(sql, args).fetchone()
+
+    def _commit(self, kind, ops):
+        return journal.commit(self.store, kind, ops)
+
+    def _demand(self, demand_id):
+        row = self._one("SELECT * FROM demands WHERE id=?", (demand_id,))
+        if row is None:
+            raise Refused("unknown_demand", f"no demand {demand_id}")
+        return row
+
+    def _card(self, card_id):
+        row = self._one("SELECT * FROM cards WHERE id=?", (card_id,))
+        if row is None:
+            raise Refused("unknown_card", f"no card {card_id}")
+        return row
+
+    @staticmethod
+    def _ins(table, row):
+        return {"op": "insert", "table": table, "row": row}
+
+    # ---- projects, demands, thread ---------------------------------------------------------
+    def register_project(self, name: str, root: str) -> str:
+        existing = self._one("SELECT id FROM projects WHERE root=?", (root,))
+        if existing:
+            return existing[0]
+        pid = new_id("prj")
+        self._commit("project", [self._ins("projects", {"id": pid, "name": name, "root": root, "created_at": now()})])
+        return pid
+
+    def open_demand(self, project_id: str, title: str, author: str) -> str:
+        did = new_id("dem")
+        t = now()
+        self._commit("demand", [
+            self._ins("demands", {"id": did, "project_id": project_id, "title": title, "phase": "interview",
+                                  "status": "open", "branch": f"nusm/{did}", "created_at": t}),
+            self._ins("transitions", {"demand_id": did, "from_state": None, "to_state": "interview",
+                                      "actor": author, "created_at": t}),
+        ])
+        return did
+
+    def post(self, demand_id, author, text, kind="message", mentions=None, session_id=None) -> int:
+        if kind == "operator":
+            raise Refused("not_operator", "operator messages are captured by the runtime hook only")
+        if mentions is None:
+            mentions = sorted(set(_MENTION.findall(text)))
+        res = self._commit("message", [self._ins("messages", {
+            "demand_id": demand_id, "author": author, "kind": kind, "text": text,
+            "mentions": json.dumps(mentions), "session_id": session_id, "created_at": now()})])
+        return res["rowids"][0]
+
+    def record_operator_message(self, text, session_id, demand_id=None) -> int:
+        res = self._commit("message", [self._ins("messages", {
+            "demand_id": demand_id, "author": "operator", "kind": "operator", "text": text,
+            "mentions": json.dumps(sorted(set(_MENTION.findall(text)))), "session_id": session_id,
+            "created_at": now()})])
+        return res["rowids"][0]
+
+    # ---- track and documents ---------------------------------------------------------------
+    def set_track(self, demand_id, track, actor, reason, risk_flags: set) -> None:
+        d = self._demand(demand_id)
+        self.flow.phases(track)  # validates
+        if d["phase"] != "interview":
+            raise Refused("track_locked", "the track can only be set during the interview")
+        floor = set(self.flow.track_floor_risks) & set(risk_flags or ())
+        if track == "lean" and floor:
+            raise Refused("track_floor", f"risk {sorted(floor)} requires at least the standard track")
+        self._commit("track", [{"op": "update", "table": "demands", "set": {"track": track}, "where": {"id": demand_id}},
+                               self._ins("messages", {"demand_id": demand_id, "author": actor, "kind": "system",
+                                                      "text": f"track set to {track}: {reason}",
+                                                      "mentions": "[]", "created_at": now()})])
+
+    def save_document(self, demand_id, kind, content, author) -> int:
+        self._demand(demand_id)
+        row = self._one("SELECT max(version) FROM documents WHERE demand_id=? AND kind=?", (demand_id, kind))
+        version = (row[0] or 0) + 1
+        self._commit("document", [self._ins("documents", {
+            "demand_id": demand_id, "kind": kind, "version": version, "content": content,
+            "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(), "author": author, "created_at": now()})])
+        return version
+
+    def latest_document(self, demand_id, kind):
+        return self._one("SELECT * FROM documents WHERE demand_id=? AND kind=? ORDER BY version DESC LIMIT 1",
+                         (demand_id, kind))
+
+    # ---- gates and phases ------------------------------------------------------------------
+    def decide(self, demand_id, gate, verdict, actor, message_id=None, condition=None, reason=None) -> str:
+        d = self._demand(demand_id)
+        if self.flow.gate_for(d["phase"]) != gate:
+            raise Refused("wrong_phase", f"demand is in phase {d['phase']}, not at the {gate} gate")
+        doc = self.latest_document(demand_id, self.flow.gate_documents[gate])
+        if doc is None:
+            raise Refused("document_missing", f"no {gate} document to decide on")
+        by_proxy = 0
+        if actor == "operator":
+            msg = self._one("SELECT * FROM messages WHERE id=?", (message_id,)) if message_id else None
+            if (msg is None or msg["kind"] != "operator" or msg["author"] != "operator"
+                    or msg["created_at"] <= doc["created_at"]
+                    or (msg["demand_id"] not in (None, demand_id))):
+                raise Refused("not_operator", "approval must cite an operator message sent after the latest version")
+        elif actor == "assistant-proxy" and self.proxy_mode:
+            by_proxy = 1
+        else:
+            raise Refused("not_operator", "only the operator decides gates")
+        if verdict not in ("approved", "rejected", "approved_with_condition"):
+            raise Refused("bad_verdict", verdict)
+        if verdict == "approved_with_condition" and not condition:
+            raise Refused("condition_missing", "approved_with_condition needs the condition text")
+        dec = new_id("dec")
+        self._commit("decision", [self._ins("decisions", {
+            "id": dec, "demand_id": demand_id, "gate": gate, "verdict": verdict, "condition": condition,
+            "actor": actor, "by_proxy": by_proxy, "message_id": message_id, "reason": reason, "created_at": now()})])
+        return dec
+
+    def _gate_open(self, demand_id, gate) -> bool:
+        row = self._one("SELECT verdict FROM decisions WHERE demand_id=? AND gate=? ORDER BY created_at DESC LIMIT 1",
+                        (demand_id, gate))
+        return bool(row and row[0] in APPROVED)
+
+    def advance_phase(self, demand_id, actor) -> str:
+        d = self._demand(demand_id)
+        if d["status"] != "open":
+            raise Refused("closed", f"demand is {d['status']}")
+        if not d["track"]:
+            raise Refused("track_missing", "set the track before leaving the interview")
+        gate = self.flow.gate_for(d["phase"])
+        if gate and not self._gate_open(demand_id, gate):
+            raise Refused("gate_pending", f"the {gate} gate needs the operator's approval")
+        if d["phase"] == "execution":
+            tasks = self.store.conn.execute("SELECT column_name FROM cards WHERE demand_id=? AND level='task'",
+                                            (demand_id,)).fetchall()
+            if not tasks or any(t[0] != "done" for t in tasks):
+                raise Refused("tasks_open", "every task must be done before leaving execution")
+        nxt = self.flow.next_phase(d["track"], d["phase"])
+        if nxt is None:
+            raise Refused("wrong_order", "already at the last phase")
+        t = now()
+        upd: dict = {"phase": nxt}
+        if nxt == "ready_for_merge":
+            upd.update(status="ready_for_merge", closed_at=t)
+        self._commit("phase", [
+            {"op": "update", "table": "demands", "set": upd, "where": {"id": demand_id}},
+            self._ins("transitions", {"demand_id": demand_id, "from_state": d["phase"], "to_state": nxt,
+                                      "actor": actor, "created_at": t})])
+        return nxt
+
+    # ---- cards, criteria, evidence --------------------------------------------------------
+    def create_card(self, demand_id, level, title, parent_id=None, assignee=None, complexity=None, impact=None,
+                    risk=None, risk_dimension=None, justification=None, priority=0) -> str:
+        self._demand(demand_id)
+        if level == "subtask" and any(v is not None for v in (complexity, impact, risk)):
+            raise Refused("subtask_no_score", "subtasks have no complexity/impact/risk of their own")
+        cid = new_id(level[:3])
+        self._commit("card", [self._ins("cards", {
+            "id": cid, "demand_id": demand_id, "parent_id": parent_id, "level": level, "title": title,
+            "column_name": "planned", "assignee": assignee, "complexity": complexity, "impact": impact, "risk": risk,
+            "risk_dimension": risk_dimension, "justification": justification, "priority": priority,
+            "created_at": now()})])
+        return cid
+
+    def _evidence_kinds(self, card_id) -> dict:
+        rows = self.store.conn.execute("SELECT kind, count(*) FROM evidence WHERE card_id=? GROUP BY kind", (card_id,))
+        return {r[0]: r[1] for r in rows}
+
+    def move_card(self, card_id, to_column, actor, reason=None) -> None:
+        card = self._card(card_id)
+        if card["level"] == "epic":
+            raise Refused("epic_not_movable", "epics close through their tasks")
+        d = self._demand(card["demand_id"])
+        if d["phase"] != "execution":
+            raise Refused("wrong_phase", "cards move only during execution")
+        cols = self.flow.card_columns
+        frm = card["column_name"]
+        if to_column not in cols:
+            raise Refused("illegal_move", f"unknown column {to_column}")
+        backward = (frm, to_column) in self.flow.card_backward
+        forward = cols.index(to_column) == cols.index(frm) + 1
+        if not (forward or backward):
+            raise Refused("illegal_move", f"{frm} -> {to_column} is not allowed")
+        if forward:
+            ev = self._evidence_kinds(card_id)
+            if frm == "dev" and not ev.get("commit"):
+                raise Refused("missing_evidence", "a commit must be recorded before security")
+            if frm == "security":
+                if not ev.get("security_scan"):
+                    raise Refused("missing_evidence", "a security scan must be recorded before QA")
+                if ev.get("finding_blocking", 0) > ev.get("finding_resolved", 0):
+                    raise Refused("missing_evidence", "a blocking security finding is still open")
+            if frm == "qa":
+                crit = self.store.conn.execute("SELECT status FROM criteria WHERE card_id=?", (card_id,)).fetchall()
+                if not crit or any(c[0] != "verified" for c in crit):
+                    raise Refused("criteria_open", "every acceptance criterion must be verified")
+            if frm == "validation":
+                need = ["product_validation"] if d["track"] == "lean" else ["architect_validation", "product_validation"]
+                missing = [k for k in need if not ev.get(k)]
+                if missing:
+                    raise Refused("missing_evidence", f"missing {missing}")
+        self._commit("transition", [
+            {"op": "update", "table": "cards", "set": {"column_name": to_column}, "where": {"id": card_id}},
+            self._ins("transitions", {"demand_id": card["demand_id"], "card_id": card_id, "from_state": frm,
+                                      "to_state": to_column, "actor": actor, "reason": reason, "created_at": now()})])
+
+    def add_criterion(self, demand_id, source, text, card_id=None) -> str:
+        cid = new_id("crt")
+        self._commit("criterion", [self._ins("criteria", {"id": cid, "demand_id": demand_id, "card_id": card_id,
+                                                           "source": source, "text": text, "status": "open",
+                                                           "updated_at": now()})])
+        return cid
+
+    def set_criterion(self, criterion_id, status, evidence_id, actor) -> None:
+        if status == "verified" and not evidence_id:
+            raise Refused("missing_evidence", "a verified criterion needs evidence")
+        self._commit("criterion", [{"op": "update", "table": "criteria",
+                                    "set": {"status": status, "evidence_id": evidence_id, "updated_at": now()},
+                                    "where": {"id": criterion_id}}])
+
+    def add_evidence(self, demand_id, kind, data, card_id=None, commit_sha=None) -> str:
+        raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+        limit = int(os.environ.get("NUSM_EVIDENCE_MAX", DEFAULT_EVIDENCE_MAX))
+        packed = zlib.compress(raw, 9)
+        truncated = 0
+        if len(packed) > limit:
+            h = min(65536, max(1, limit // 2))
+            packed = zlib.compress(raw[:h] + TRUNC_MARK + raw[-h:], 9)
+            truncated = 1
+        eid = new_id("evd")
+        self._commit("evidence", [self._ins("evidence", {
+            "id": eid, "demand_id": demand_id, "card_id": card_id, "kind": kind, "data": packed, "size": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(), "truncated": truncated, "commit_sha": commit_sha,
+            "created_at": now()})])
+        return eid
+
+    def read_evidence(self, evidence_id) -> bytes:
+        row = self._one("SELECT data FROM evidence WHERE id=?", (evidence_id,))
+        return zlib.decompress(row[0])
+
+    # ---- claims, runs, checkpoints -------------------------------------------------------
+    def add_claim(self, demand_id, agent, claim, kind, ref) -> str:
+        cid = new_id("clm")
+        self._commit("claim", [self._ins("claims", {"id": cid, "demand_id": demand_id, "agent": agent,
+                                                     "claim": claim, "kind": kind, "ref": ref})])
+        return cid
+
+    def record_run(self, agent, status="ok", **usage) -> int:
+        row = {"agent": agent, "status": status, "created_at": now()}
+        for k in ("demand_id", "card_id", "session_id", "provider", "model", "input_tokens", "output_tokens",
+                  "cache_read", "cache_write", "duration_ms"):
+            if k in usage:
+                row[k] = usage[k]
+        return self._commit("run", [self._ins("runs", row)])["rowids"][0]
+
+    def record_checkpoint(self, event, session_id=None, tool=None, detail=None) -> None:
+        self._commit("checkpoint", [self._ins("checkpoints", {
+            "session_id": session_id, "event": event, "tool": tool,
+            "detail": json.dumps(detail or {}, ensure_ascii=False), "created_at": now()})])
+
+    # ---- deletion ---------------------------------------------------------------------------
+    def delete(self, scope: dict, actor, order_message_id) -> int:
+        if actor != "manager-agent":
+            raise Refused("not_manager", "only the manager-agent deletes data")
+        msg = self._one("SELECT author, kind FROM messages WHERE id=?", (order_message_id,)) if order_message_id else None
+        if msg is None or msg["author"] != "operator" or msg["kind"] != "operator":
+            raise Refused("no_operator_order", "deletion needs an operator order")
+        demand_id = scope.get("demand_id")
+        if not demand_id:
+            raise Refused("bad_scope", "only {'demand_id': ...} scopes are supported")
+        self._demand(demand_id)
+        total = 1
+        for t in DEMAND_TABLES:
+            total += self._one(f"SELECT count(*) FROM {t} WHERE demand_id=?", (demand_id,))[0]
+        ops = [{"op": "delete", "table": t, "where": {"demand_id": demand_id}} for t in DEMAND_TABLES]
+        ops.append({"op": "delete", "table": "demands", "where": {"id": demand_id}})
+        ops.append(self._ins("deletions", {"ordered_by_message": order_message_id, "executed_by": actor,
+                                           "scope": json.dumps(scope), "count": total, "created_at": now()}))
+        self._commit("deletion", ops)
+        return total

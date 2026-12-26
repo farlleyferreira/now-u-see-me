@@ -1,0 +1,237 @@
+import os
+import unittest
+
+from nowuseeme import flow, paths
+from nowuseeme.service import Refused, Service
+from nowuseeme.store import Store
+from tests.support import TempHome
+
+
+class ServiceBase(TempHome):
+    proxy = False
+
+    def setUp(self):
+        super().setUp()
+        self.store = Store(paths.db_path())
+        self.svc = Service(self.store, flow.load(), proxy_mode=self.proxy)
+        self.pid = self.svc.register_project("demo", str(self.home / "repo"))
+        self.did = self.svc.open_demand(self.pid, "Login by e-mail", author="operator")
+
+    def tearDown(self):
+        self.store.close()
+        super().tearDown()
+
+    def phase(self):
+        return self.store.conn.execute("SELECT phase FROM demands WHERE id=?", (self.did,)).fetchone()[0]
+
+    def approve(self, gate):
+        self.svc.save_document(self.did, gate, f"# {gate}\nbody", author="product-agent")
+        mid = self.svc.record_operator_message(f"I approve the {gate}", session_id="s1", demand_id=self.did)
+        return self.svc.decide(self.did, gate, "approved", actor="operator", message_id=mid)
+
+    def to_lean_execution(self):
+        self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.advance_phase(self.did, actor="product-agent")  # interview -> summary_review
+        self.approve("summary")
+        self.svc.advance_phase(self.did, actor="product-agent")  # -> execution
+
+
+class GateTest(ServiceBase):
+    def test_gate_requires_operator_message_after_doc(self):
+        self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.advance_phase(self.did, actor="product-agent")
+        mid = self.svc.record_operator_message("looks good", session_id="s1", demand_id=self.did)
+        self.svc.save_document(self.did, "summary", "# v1", author="product-agent")  # doc AFTER the message
+        with self.assertRaises(Refused) as cm:
+            self.svc.decide(self.did, "summary", "approved", actor="operator", message_id=mid)
+        self.assertEqual(cm.exception.code, "not_operator")
+
+    def test_agent_cannot_forge_approval(self):
+        self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.advance_phase(self.did, actor="product-agent")
+        self.svc.save_document(self.did, "summary", "# v1", author="product-agent")
+        fake = self.svc.post(self.did, "product-agent", "operator said yes")
+        for actor, mid in (("product-agent", None), ("operator", fake), ("operator", None)):
+            with self.assertRaises(Refused):
+                self.svc.decide(self.did, "summary", "approved", actor=actor, message_id=mid)
+
+    def test_cannot_advance_past_pending_gate(self):
+        self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.advance_phase(self.did, actor="product-agent")
+        with self.assertRaises(Refused) as cm:
+            self.svc.advance_phase(self.did, actor="product-agent")
+        self.assertEqual(cm.exception.code, "gate_pending")
+
+    def test_rejection_keeps_gate_closed(self):
+        self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.advance_phase(self.did, actor="product-agent")
+        self.svc.save_document(self.did, "summary", "# v1", author="product-agent")
+        mid = self.svc.record_operator_message("no, redo it", session_id="s1", demand_id=self.did)
+        self.svc.decide(self.did, "summary", "rejected", actor="operator", message_id=mid)
+        with self.assertRaises(Refused):
+            self.svc.advance_phase(self.did, actor="product-agent")
+
+    def test_wrong_phase(self):
+        self.svc.set_track(self.did, "standard", actor="product-agent", reason="x", risk_flags=set())
+        mid = self.svc.record_operator_message("approve", session_id="s1", demand_id=self.did)
+        with self.assertRaises(Refused) as cm:
+            self.svc.decide(self.did, "prd", "approved", actor="operator", message_id=mid)
+        self.assertEqual(cm.exception.code, "wrong_phase")
+
+    def test_track_required_before_leaving_interview(self):
+        with self.assertRaises(Refused) as cm:
+            self.svc.advance_phase(self.did, actor="product-agent")
+        self.assertEqual(cm.exception.code, "track_missing")
+
+    def test_track_floor_for_data_risk(self):
+        with self.assertRaises(Refused) as cm:
+            self.svc.set_track(self.did, "lean", actor="product-agent", reason="r", risk_flags={"data"})
+        self.assertEqual(cm.exception.code, "track_floor")
+        self.svc.set_track(self.did, "standard", actor="product-agent", reason="r", risk_flags={"data"})
+
+    def test_condition_stored(self):
+        self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.advance_phase(self.did, actor="product-agent")
+        self.svc.save_document(self.did, "summary", "# v1", author="product-agent")
+        mid = self.svc.record_operator_message("ok but keep the old endpoint", session_id="s1", demand_id=self.did)
+        self.svc.decide(self.did, "summary", "approved_with_condition", actor="operator", message_id=mid,
+                        condition="keep the old endpoint")
+        self.svc.advance_phase(self.did, actor="product-agent")
+        self.assertEqual(self.phase(), "execution")
+
+
+class ProxyTest(ServiceBase):
+    proxy = True
+
+    def test_proxy_mode_flags_by_proxy(self):
+        self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.advance_phase(self.did, actor="product-agent")
+        self.svc.save_document(self.did, "summary", "# v1", author="product-agent")
+        self.svc.decide(self.did, "summary", "approved", actor="assistant-proxy", reason="operator delegated")
+        row = self.store.conn.execute("SELECT by_proxy, actor FROM decisions").fetchone()
+        self.assertEqual(tuple(row), (1, "assistant-proxy"))
+
+    def test_proxy_refused_without_mode(self):
+        self.svc.proxy_mode = False
+        self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.advance_phase(self.did, actor="product-agent")
+        self.svc.save_document(self.did, "summary", "# v1", author="product-agent")
+        with self.assertRaises(Refused):
+            self.svc.decide(self.did, "summary", "approved", actor="assistant-proxy")
+
+
+class CardTest(ServiceBase):
+    def setUp(self):
+        super().setUp()
+        self.to_lean_execution()
+        self.epic = self.svc.create_card(self.did, "epic", "Auth")
+        self.task = self.svc.create_card(self.did, "task", "Login endpoint", parent_id=self.epic,
+                                         assignee="developer-agent", complexity="medium", impact="medium",
+                                         risk="high", risk_dimension="security", justification="auth path")
+        self.crit = self.svc.add_criterion(self.did, "prd", "Wrong password returns 401", card_id=self.task)
+
+    def col(self, card=None):
+        return self.store.conn.execute("SELECT column_name FROM cards WHERE id=?", (card or self.task,)).fetchone()[0]
+
+    def test_subtask_has_no_score(self):
+        with self.assertRaises(Refused) as cm:
+            self.svc.create_card(self.did, "subtask", "x", parent_id=self.task, complexity="low")
+        self.assertEqual(cm.exception.code, "subtask_no_score")
+
+    def test_card_cannot_skip_security(self):
+        self.svc.move_card(self.task, "dev", actor="developer-agent")
+        self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234")
+        with self.assertRaises(Refused) as cm:
+            self.svc.move_card(self.task, "qa", actor="developer-agent")
+        self.assertEqual(cm.exception.code, "illegal_move")
+
+    def test_dev_to_security_needs_commit(self):
+        self.svc.move_card(self.task, "dev", actor="developer-agent")
+        with self.assertRaises(Refused) as cm:
+            self.svc.move_card(self.task, "security", actor="developer-agent")
+        self.assertEqual(cm.exception.code, "missing_evidence")
+
+    def full_path_to_qa(self):
+        self.svc.move_card(self.task, "dev", actor="developer-agent")
+        self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234")
+        self.svc.move_card(self.task, "security", actor="developer-agent")
+        self.svc.add_evidence(self.did, "security_scan", "no findings", card_id=self.task)
+        self.svc.move_card(self.task, "qa", actor="security-agent")
+
+    def test_blocking_finding_holds_security(self):
+        self.svc.move_card(self.task, "dev", actor="developer-agent")
+        self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234")
+        self.svc.move_card(self.task, "security", actor="developer-agent")
+        self.svc.add_evidence(self.did, "security_scan", "1 finding", card_id=self.task)
+        self.svc.add_evidence(self.did, "finding_blocking", "password logged", card_id=self.task)
+        with self.assertRaises(Refused):
+            self.svc.move_card(self.task, "qa", actor="security-agent")
+        self.svc.move_card(self.task, "dev", actor="security-agent", reason="password logged")
+        self.assertEqual(self.col(), "dev")
+
+    def test_qa_requires_verified_criteria(self):
+        self.full_path_to_qa()
+        with self.assertRaises(Refused) as cm:
+            self.svc.move_card(self.task, "validation", actor="qa-agent")
+        self.assertEqual(cm.exception.code, "criteria_open")
+        ev = self.svc.add_evidence(self.did, "test_result", "passed", card_id=self.task)
+        self.svc.set_criterion(self.crit, "verified", ev, actor="qa-agent")
+        self.svc.move_card(self.task, "validation", actor="qa-agent")
+        self.assertEqual(self.col(), "validation")
+
+    def test_bug_returns_to_dev(self):
+        self.full_path_to_qa()
+        self.svc.move_card(self.task, "dev", actor="qa-agent", reason="bug: 500 on wrong password")
+        self.assertEqual(self.col(), "dev")
+        with self.assertRaises(Refused):
+            self.svc.move_card(self.task, "planned", actor="qa-agent")
+
+    def test_done_requires_validations(self):
+        self.full_path_to_qa()
+        ev = self.svc.add_evidence(self.did, "test_result", "passed", card_id=self.task)
+        self.svc.set_criterion(self.crit, "verified", ev, actor="qa-agent")
+        self.svc.move_card(self.task, "validation", actor="qa-agent")
+        with self.assertRaises(Refused):
+            self.svc.move_card(self.task, "done", actor="architect-agent")
+        self.svc.add_evidence(self.did, "architect_validation", "matches TRD", card_id=self.task)
+        self.svc.add_evidence(self.did, "product_validation", "matches PRD", card_id=self.task)
+        self.svc.move_card(self.task, "done", actor="product-agent")
+        self.assertEqual(self.col(), "done")
+
+    def test_lean_demand_reaches_ready_for_merge(self):
+        with self.assertRaises(Refused) as cm:
+            self.svc.advance_phase(self.did, actor="manager-agent")
+        self.assertEqual(cm.exception.code, "tasks_open")
+        self.test_done_requires_validations()
+        self.svc.advance_phase(self.did, actor="manager-agent")
+        row = self.store.conn.execute("SELECT phase, status FROM demands WHERE id=?", (self.did,)).fetchone()
+        self.assertEqual(tuple(row), ("ready_for_merge", "ready_for_merge"))
+
+    def test_evidence_truncation_flags(self):
+        os.environ["NUSM_EVIDENCE_MAX"] = "200"
+        big = os.urandom(50_000)  # incompressible
+        eid = self.svc.add_evidence(self.did, "log", big, card_id=self.task)
+        row = self.store.conn.execute("SELECT truncated, size FROM evidence WHERE id=?", (eid,)).fetchone()
+        self.assertEqual(tuple(row), (1, 50_000))
+        small = self.svc.add_evidence(self.did, "log", "ok", card_id=self.task)
+        self.assertEqual(self.svc.read_evidence(small), b"ok")
+
+
+class DeleteTest(ServiceBase):
+    def test_delete_requires_manager_and_operator_order(self):
+        order = self.svc.record_operator_message("delete demand data", session_id="s1", demand_id=self.did)
+        agent_msg = self.svc.post(self.did, "qa-agent", "please delete")
+        with self.assertRaises(Refused) as cm:
+            self.svc.delete({"demand_id": self.did}, actor="qa-agent", order_message_id=order)
+        self.assertEqual(cm.exception.code, "not_manager")
+        with self.assertRaises(Refused) as cm:
+            self.svc.delete({"demand_id": self.did}, actor="manager-agent", order_message_id=agent_msg)
+        self.assertEqual(cm.exception.code, "no_operator_order")
+        n = self.svc.delete({"demand_id": self.did}, actor="manager-agent", order_message_id=order)
+        self.assertGreater(n, 0)
+        self.assertEqual(self.store.conn.execute("SELECT count(*) FROM demands").fetchone()[0], 0)
+        self.assertEqual(self.store.conn.execute("SELECT count(*) FROM deletions").fetchone()[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

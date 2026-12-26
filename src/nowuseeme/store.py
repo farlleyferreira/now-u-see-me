@@ -15,8 +15,15 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
+_last = 0.0
+
+
 def now() -> float:
-    return time.time()
+    """Strictly increasing wall-clock timestamp within the process (orders events reliably)."""
+    global _last
+    t = time.time()
+    _last = t if t > _last else _last + 1e-6
+    return _last
 
 
 class Store:
