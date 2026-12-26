@@ -58,7 +58,7 @@ def write_launcher() -> Path:
     p.write_text(
         "import os, sys, traceback\n"
         f"sys.path.insert(0, {str(pkg_parent)!r})\n"
-        + (f"os.environ.setdefault('NUSM_HOME', {home!r})\n" if home else "")
+        + f"os.environ['NUSM_HOME'] = {home!r}  # pinned at install; never inherit a stray value\n"
         + "try:\n"
         "    from nowuseeme.cli import main\n"
         "    sys.exit(main())\n"

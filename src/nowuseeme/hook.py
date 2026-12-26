@@ -1,6 +1,8 @@
 """Runtime hook entry point (`now-u-see-me hook`): journal every event, enforce git rules by code."""
 from __future__ import annotations
 
+import ast
+import json
 import os
 import re
 import shlex
@@ -79,6 +81,45 @@ def decide_terminal(cmd: str, cwd: str | None, git_branch=current_branch) -> dic
     return None
 
 
+_HEADER = re.compile(r"^demand_id: (?P<demand>\S+)\ncard_id: (?P<card>\S+)\nproject_root: .*\nyour_name: (?P<agent>[a-z-]+-agent)\n")
+
+
+def _usage(u):
+    """Runtimes may hand usage over as a dict or as its string form."""
+    if isinstance(u, dict):
+        return u
+    if isinstance(u, str) and u.startswith("{"):
+        try:
+            v = ast.literal_eval(u)
+        except (ValueError, SyntaxError):
+            try:
+                v = json.loads(u)
+            except ValueError:
+                return None
+        return v if isinstance(v, dict) else None
+    return None
+
+
+def _identity(service, session, event, extra):
+    """Agent sessions are bound by the header that run-agent puts at the top of their first prompt.
+
+    Runtime hooks run with a filtered environment, so identity cannot travel in env vars. Anything
+    without a binding is the operator's own session.
+    """
+    if session:
+        row = service.store.conn.execute("SELECT agent, demand_id FROM sessions WHERE session_id=?",
+                                         (session,)).fetchone()
+        if row:
+            return row[0], row[1]
+    if event == "pre_llm_call" and extra.get("user_message"):
+        m = _HEADER.match(str(extra["user_message"]))
+        if m and session:
+            card = None if m.group("card") == "-" else m.group("card")
+            service.bind_session(session, m.group("agent"), m.group("demand"), card)
+            return m.group("agent"), m.group("demand")
+    return "operator", os.environ.get("NUSM_DEMAND") or None
+
+
 def handle(payload: dict, service, git_branch=current_branch) -> dict | None:
     event = payload.get("hook_event_name") or ""
     tool = payload.get("tool_name")
@@ -93,17 +134,16 @@ def handle(payload: dict, service, git_branch=current_branch) -> dict | None:
         detail["status"] = str(extra["status"])[:50]
     service.record_checkpoint(event, session_id=session, tool=tool, detail=detail)
 
-    agent = os.environ.get("NUSM_AGENT", "unknown")
-    demand = os.environ.get("NUSM_DEMAND") or None
-    if event == "pre_llm_call" and extra.get("user_message") and agent in ("unknown", "operator-session"):
+    agent, demand = _identity(service, session, event, extra)
+    if event == "pre_llm_call" and extra.get("user_message") and agent == "operator":
         text = str(extra["user_message"])
         last = service.store.conn.execute(
             "SELECT text FROM messages WHERE kind='operator' AND session_id IS ? ORDER BY id DESC LIMIT 1",
             (session,)).fetchone()
         if not last or last[0] != mask(text):  # pre_llm_call fires on every model call of the same turn
             service.record_operator_message(text, session_id=session, demand_id=demand)
-    elif event == "post_api_request" and isinstance(extra.get("usage"), dict):
-        u = extra["usage"]
+    elif event == "post_api_request" and _usage(extra.get("usage")) is not None:
+        u = _usage(extra.get("usage")) or {}
         service.record_run(agent, demand_id=demand, session_id=session, provider=extra.get("provider"),
                            model=extra.get("model"), input_tokens=u.get("input_tokens"),
                            output_tokens=u.get("output_tokens"), cache_read=u.get("cache_read_tokens"),

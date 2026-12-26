@@ -289,6 +289,15 @@ class Service:
             "session_id": session_id, "event": event, "tool": tool,
             "detail": json.dumps(detail or {}, ensure_ascii=False), "created_at": now()})])
 
+    def bind_session(self, session_id, agent, demand_id, card_id=None) -> None:
+        if agent not in self.flow.agents:
+            raise Refused("unknown_agent", agent)
+        if self._one("SELECT 1 FROM sessions WHERE session_id=?", (session_id,)):
+            return
+        self._commit("session", [self._ins("sessions", {"session_id": session_id, "agent": agent,
+                                                         "demand_id": demand_id, "card_id": card_id,
+                                                         "created_at": now()})])
+
     # ---- deletion ---------------------------------------------------------------------------
     def delete(self, scope: dict, actor, order_message_id) -> int:
         if actor != "manager-agent":

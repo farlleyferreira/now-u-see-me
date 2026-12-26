@@ -61,19 +61,30 @@ class HandleTest(TempHome):
         self.assertEqual(tuple(row), ("operator", "operator", "I approve the PRD"))
 
     def test_agent_sessions_do_not_count_as_operator(self):
-        os.environ["NUSM_AGENT"] = "developer-agent"
-        hook.handle({"hook_event_name": "pre_llm_call", "session_id": "s",
-                     "extra": {"user_message": "context packet text"}}, self.svc)
+        packet = "demand_id: dem_1\ncard_id: -\nproject_root: /r\nyour_name: developer-agent\n\n## Your task now\nx"
+        hook.handle({"hook_event_name": "pre_llm_call", "session_id": "agent-s",
+                     "extra": {"user_message": packet}}, self.svc)
+        hook.handle({"hook_event_name": "pre_llm_call", "session_id": "agent-s",
+                     "extra": {"user_message": "tool results follow"}}, self.svc)
         self.assertEqual(self.store.conn.execute("SELECT count(*) FROM messages").fetchone()[0], 0)
+        self.assertEqual(tuple(self.store.conn.execute("SELECT agent, demand_id FROM sessions").fetchone()),
+                         ("developer-agent", "dem_1"))
 
     def test_usage_recorded(self):
-        os.environ["NUSM_AGENT"] = "qa-agent"
+        packet = "demand_id: dem_1\ncard_id: crd_1\nproject_root: /r\nyour_name: qa-agent\n\n"
+        hook.handle({"hook_event_name": "pre_llm_call", "session_id": "s", "extra": {"user_message": packet}}, self.svc)
         hook.handle({"hook_event_name": "post_api_request", "session_id": "s",
                      "extra": {"provider": "anthropic", "model": "claude-haiku-4-5", "api_duration": 1.5,
                                "usage": {"input_tokens": 5, "output_tokens": 9, "cache_read_tokens": 100,
                                          "cache_write_tokens": 3}}}, self.svc)
-        row = self.store.conn.execute("SELECT agent, input_tokens, output_tokens, cache_read, duration_ms FROM runs").fetchone()
-        self.assertEqual(tuple(row), ("qa-agent", 5, 9, 100, 1500))
+        row = self.store.conn.execute("SELECT agent, demand_id, input_tokens, output_tokens, cache_read, duration_ms "
+                                      "FROM runs").fetchone()
+        self.assertEqual(tuple(row), ("qa-agent", "dem_1", 5, 9, 100, 1500))
+
+    def test_usage_as_string_recorded(self):
+        hook.handle({"hook_event_name": "post_api_request", "session_id": "x",
+                     "extra": {"usage": "{'input_tokens': 7, 'output_tokens': 1}"}}, self.svc)
+        self.assertEqual(self.store.conn.execute("SELECT input_tokens FROM runs").fetchone()[0], 7)
 
     def test_api_error_is_operational_failure(self):
         hook.handle({"hook_event_name": "api_request_error", "extra": {"provider": "anthropic"}}, self.svc)

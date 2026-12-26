@@ -8,7 +8,7 @@ from .store import Store, now
 
 TABLES = {
     "projects", "demands", "messages", "decisions", "documents", "cards", "criteria", "transitions",
-    "evidence", "runs", "claims", "deletions", "checkpoints",
+    "evidence", "runs", "claims", "deletions", "checkpoints", "sessions",
 }
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 
