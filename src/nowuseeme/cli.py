@@ -54,6 +54,11 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     from .service import Refused
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:  # pipes on Windows default to the ANSI code page; the protocol and our texts are UTF-8
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
     parser = _parser()
     try:
         args = parser.parse_args(argv)

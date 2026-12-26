@@ -52,15 +52,22 @@ def launcher_path() -> Path:
 def write_launcher() -> Path:
     """A tiny launcher so hooks/MCP find this exact package (dev checkout or installed) and data dir."""
     pkg_parent = Path(__file__).resolve().parents[2]
-    home = os.environ.get("NUSM_HOME", "")
+    home = str(paths.data_dir())  # resolved now: runtimes may start MCP servers/hooks with a filtered environment
     p = launcher_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(
-        "import os, sys\n"
+        "import os, sys, traceback\n"
         f"sys.path.insert(0, {str(pkg_parent)!r})\n"
         + (f"os.environ.setdefault('NUSM_HOME', {home!r})\n" if home else "")
-        + "from nowuseeme.cli import main\n"
-        "sys.exit(main())\n", encoding="utf-8")
+        + "try:\n"
+        "    from nowuseeme.cli import main\n"
+        "    sys.exit(main())\n"
+        "except SystemExit:\n"
+        "    raise\n"
+        "except BaseException:\n"
+        "    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'launcher-error.log'), 'a') as f:\n"
+        "        traceback.print_exc(file=f)\n"
+        "    raise\n", encoding="utf-8")
     return p
 
 

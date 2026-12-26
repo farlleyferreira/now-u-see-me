@@ -26,6 +26,19 @@ class CliTest(TempHome):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["schema_version"], 1)
 
+    def test_mcp_tools_list_over_pipe_is_utf8(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+        env["PYTHONPATH"] = str(SRC)
+        reqs = "\n".join(json.dumps(r) for r in (
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})) + "\n"
+        r = subprocess.run([sys.executable, "-m", "nowuseeme", "mcp"], input=reqs.encode("utf-8"),
+                           capture_output=True, env=env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
+        lines = r.stdout.decode("utf-8").strip().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn("→", lines[1])
+
     def test_hook_cli_blocks_push(self):
         payload = {"hook_event_name": "pre_tool_call", "tool_name": "terminal", "cwd": str(self.home),
                    "tool_input": {"command": "git push origin main"}}
