@@ -5,6 +5,7 @@ import hashlib
 import re
 from pathlib import Path
 
+from . import report
 from .store import Store
 
 HUMAN_KINDS = ("prd", "trd", "threat", "atlas_rules", "atlas_tech", "summary")
@@ -33,6 +34,11 @@ def export(store: Store, demand_id: str, project_root: Path) -> list:
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             f.write(header + row["content"])
         written.append(p)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report_path = out_dir / "report.html"
+    with open(report_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(report.render_html(report.compute(store, demand_id)))
+    written.append(report_path)
     return written
 
 

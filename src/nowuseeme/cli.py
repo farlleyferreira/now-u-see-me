@@ -28,7 +28,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("mcp", help="serve the MCP server over stdio")
     sp = sub.add_parser("report")
     sp.add_argument("demand_id")
-    sp.add_argument("--json", action="store_true")
+    fmt = sp.add_mutually_exclusive_group()
+    fmt.add_argument("--json", action="store_true")
+    fmt.add_argument("--html", action="store_true", help="print the report as a standalone pt-BR HTML page")
     sp = sub.add_parser("export")
     sp.add_argument("demand_id")
     sp.add_argument("--root", required=True)
@@ -178,7 +180,10 @@ def _run(args) -> int:
     if args.cmd == "report":
         svc = open_service()
         data = report.compute(svc.store, args.demand_id)
-        _out(args, {"report": data}, report.render_markdown(data))
+        if args.html:
+            print(report.render_html(data))
+        else:
+            _out(args, {"report": data}, report.render_markdown(data))
         return 0
     if args.cmd == "export":
         from pathlib import Path

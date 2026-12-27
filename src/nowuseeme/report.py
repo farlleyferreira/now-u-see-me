@@ -2,10 +2,24 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from html import escape
 
 from .store import Store
 
 DASH = "—"
+
+PHASE_LABELS = {
+    "interview": "Entrevista", "prd_review": "Aprovação do PRD", "assessment": "Avaliação",
+    "trd_draft": "Rascunho do TRD", "trd_review": "Aprovação do TRD", "planning": "Planejamento",
+    "plan_review": "Revisão do plano", "execution": "Execução", "validation": "Validação",
+    "summary_review": "Aprovação do resumo", "ready_for_merge": "Pronta para merge",
+}
+STATUS_LABELS = {"open": "Aberta", "ready_for_merge": "Pronta para merge", "cancelled": "Cancelada"}
+TRACK_LABELS = {"standard": "padrão", "reinforced": "reforçada", "lean": "enxuta"}
+CLAIM_CATEGORIES = (
+    ("verified", "verificadas"), ("contradicted", "contraditórias"), ("unverifiable", "não verificáveis"),
+    ("no_evidence", "sem evidência"), ("unchecked", "não checadas"),
+)
 
 
 def compute(store: Store, demand_id: str) -> dict:
@@ -105,3 +119,165 @@ def render_markdown(data: dict) -> str:
             "- Verified claims only cover statements the agents registered; unregistered statements are not measured.",
             "- Production metrics (deploys, incidents) are out of the kit's reach: the flow ends at ready-for-merge."]
     return "\n".join(out) + "\n"
+
+
+def _esc(value) -> str:
+    return escape(str(value), quote=True)
+
+
+def _label(mapping: dict, value) -> str:
+    if value is None:
+        return DASH
+    return _esc(mapping.get(value, value))
+
+
+def _fmt_html(value) -> str:
+    return _esc(_fmt(value))
+
+
+def render_html(data: dict) -> str:
+    """Self-contained HTML5 page in pt-BR with the same sections as render_markdown."""
+    d = data["demand"]
+    title = _esc(d["title"] if d["title"] is not None else DASH)
+    phases = data["phase_durations_s"] or {}
+    if phases:
+        phase_rows = "".join(
+            f"<tr><td>{_label(PHASE_LABELS, k)}</td><td class=\"num\">{_fmt_html(v)}</td></tr>"
+            for k, v in phases.items())
+    else:
+        phase_rows = f"<tr><td>{DASH}</td><td class=\"num\">{DASH}</td></tr>"
+
+    claims = data["claims"] or {}
+    if claims:
+        claim_rows = "".join(
+            f"<tr><td>{_esc(agent)}</td>" + "".join(
+                f"<td class=\"num\">{_esc(v.get(key, 0))}</td>" for key, _ in CLAIM_CATEGORIES) + "</tr>"
+            for agent, v in claims.items())
+    else:
+        claim_rows = "<tr>" + "".join(f"<td>{DASH}</td>" for _ in range(1 + len(CLAIM_CATEGORIES))) + "</tr>"
+
+    tokens = data["tokens"] or {}
+    if tokens:
+        token_rows = "".join(
+            f"<tr><td>{_esc(agent)}</td><td class=\"num\">{_fmt_html(t['calls'])}</td>"
+            f"<td class=\"num\">{_fmt_html(t['input'])}</td><td class=\"num\">{_fmt_html(t['output'])}</td>"
+            f"<td class=\"num\">{_fmt_html(t['cache_read'])}</td><td class=\"num\">{_fmt_html(t['cache_write'])}</td></tr>"
+            for agent, t in tokens.items())
+    else:
+        token_rows = "<tr>" + "".join(f"<td>{DASH}</td>" for _ in range(6)) + "</tr>"
+
+    claim_heads = "".join(f"<th class=\"num\">{label}</th>" for _, label in CLAIM_CATEGORIES)
+    metrics = [
+        ("Tempo de espera humana nos portões (s)", _fmt_html(data.get("human_wait_s"))),
+        ("Ciclos dev ↔ QA", _fmt_html(data.get("dev_qa_loops"))),
+        ("Retornos de segurança", _fmt_html(data.get("security_returns"))),
+        ("Rendimento de primeira passagem em QA", _fmt_html(data.get("fpy"))),
+        ("Falhas operacionais (queda/limite/tempo esgotado)", _fmt_html(data.get("operational_failures"))),
+        ("Falhas de qualidade (retrabalho)", _fmt_html(data.get("quality_failures"))),
+        ("Decisões em nome do operador", _fmt_html(data.get("by_proxy_decisions"))),
+    ]
+    metric_items = "".join(
+        f"<li><span>{label}</span><strong class=\"num\">{value}</strong></li>" for label, value in metrics)
+
+    return f"""<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relatório do ciclo — {title}</title>
+<style>
+  :root {{
+    --bg: var(--background, #0f1115);
+    --fg: var(--foreground, #e6e8ee);
+    --muted: var(--muted-foreground, #8b93a7);
+    --link: var(--accent, #7c9cff);
+    --line: var(--border, #2a2f3a);
+    --panel: var(--card, #171a21);
+    --panel2: color-mix(in srgb, var(--fg) 6%, var(--panel));
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }}
+  .page {{ max-width: 960px; margin: 0 auto; padding: 24px 20px 48px; display: grid; gap: 16px; }}
+  .card {{ background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }}
+  h1 {{ margin: 0 0 10px; font-size: 21px; line-height: 1.3; overflow-wrap: anywhere; }}
+  h2 {{ margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); }}
+  h3 {{ margin: 18px 0 8px; font-size: 13px; color: var(--muted); }}
+  .meta {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 18px; margin: 0; }}
+  .meta div {{ min-width: 0; }}
+  .meta dt {{ font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }}
+  .meta dd {{ margin: 2px 0 0; overflow-wrap: anywhere; }}
+  .meta .status {{ color: var(--link); }}
+  .table-wrap {{ overflow-x: auto; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+  th, td {{ text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }}
+  th {{ color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; font-weight: 600; }}
+  tbody tr:last-child td {{ border-bottom: 0; }}
+  .num {{ text-align: right; font-variant-numeric: tabular-nums; }}
+  .metrics {{ list-style: none; margin: 0; padding: 0; display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 16px; }}
+  .metrics li {{ display: flex; justify-content: space-between; gap: 12px;
+    padding: 7px 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; }}
+  .metrics span {{ color: var(--muted); }}
+  .notes {{ margin: 0; padding-left: 20px; color: var(--muted); display: grid; gap: 6px; }}
+  @media (max-width: 640px) {{
+    .page {{ padding: 14px 12px 32px; }}
+    .card {{ padding: 13px 12px; }}
+    h1 {{ font-size: 18px; }}
+  }}
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="card">
+    <h1>Relatório do ciclo — {title}</h1>
+    <dl class="meta">
+      <div><dt>Título</dt><dd>{title}</dd></div>
+      <div><dt>ID</dt><dd>{_esc(d["id"])}</dd></div>
+      <div><dt>Trilha</dt><dd>{_label(TRACK_LABELS, d["track"])}</dd></div>
+      <div><dt>Status</dt><dd class="status">{_label(STATUS_LABELS, d["status"])}</dd></div>
+    </dl>
+  </header>
+  <section class="card">
+    <h2>Fluxo</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Fase</th><th class="num">Segundos</th></tr></thead>
+        <tbody>{phase_rows}</tbody>
+      </table>
+    </div>
+    <h3>Métricas</h3>
+    <ul class="metrics">{metric_items}</ul>
+  </section>
+  <section class="card">
+    <h2>Afirmações verificadas</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Agente</th>{claim_heads}</tr></thead>
+        <tbody>{claim_rows}</tbody>
+      </table>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Tokens</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Agente</th><th class="num">chamadas</th><th class="num">entrada</th>
+          <th class="num">saída</th><th class="num">leitura de cache</th><th class="num">escrita de cache</th></tr></thead>
+        <tbody>{token_rows}</tbody>
+      </table>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Metodologia e limitações</h2>
+    <ul class="notes">
+      <li>Todos os números acima são calculados por código a partir do banco do Now U See Me; nenhum modelo estima números.</li>
+      <li><code>—</code> significa sem dados, não zero.</li>
+      <li>As afirmações verificadas cobrem apenas declarações que os agentes registraram; declarações não registradas não são medidas.</li>
+      <li>Métricas de produção (deploys, incidentes) estão fora do alcance do kit: o fluxo termina em pronta para merge.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>
+"""

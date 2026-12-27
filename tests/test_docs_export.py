@@ -24,10 +24,31 @@ class ExportTest(TempHome):
 
     def test_export_paths_with_spaces_and_accents(self):
         files = docs_export.export(self.store, self.did, self.root)
-        self.assertEqual([f.name for f in files], ["prd.md"])  # agent mirrors are not exported
+        self.assertEqual([f.name for f in files], ["prd.md", "report.html"])  # agent mirrors are not exported
         text = files[0].read_text(encoding="utf-8")
         self.assertTrue(text.startswith("<!-- nowuseeme: kind=prd version=1 sha256="))
         self.assertIn("Goal: login", text)
+        html = files[1].read_text(encoding="utf-8")
+        self.assertTrue(html.startswith("<!doctype html>"))
+        self.assertIn('<html lang="pt-BR">', html)
+        self.assertIn(self.did, html)
+        self.assertIn("Metodologia e limitações", html)
+
+    def test_export_creates_report_html_without_documents(self):
+        did = self.svc.open_demand(
+            self.store.conn.execute("SELECT id FROM projects LIMIT 1").fetchone()[0], "Sem docs", "operator")
+        files = docs_export.export(self.store, did, self.root)
+        self.assertEqual([f.name for f in files], ["report.html"])
+        self.assertTrue(files[0].parent.name == did)
+        html = files[0].read_text(encoding="utf-8")
+        self.assertIn("Sem docs", html)
+        self.assertIn("—", html)
+
+    def test_scan_edits_ignores_report_html(self):
+        docs_export.export(self.store, self.did, self.root)
+        report_path = docs_export.export_dir(self.root, self.did) / "report.html"
+        report_path.write_text(report_path.read_text(encoding="utf-8") + "<!-- edit -->", encoding="utf-8")
+        self.assertEqual(docs_export.scan_edits(self.store, self.did, self.root, self.svc), [])
 
     def test_edit_becomes_new_version(self):
         f = docs_export.export(self.store, self.did, self.root)[0]
