@@ -105,3 +105,85 @@ class BoardTest(TempHome):
         self.to_summary_gate()
         with self.assertRaises(Refused):
             board.decide(self.svc, self.did, "summary", "approved_by_magic", None)
+
+    def page(self) -> str:
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+        with opener.open(f"{self.base}/?t={self.token}", timeout=5) as resp:
+            return resp.read().decode("utf-8")
+
+    def test_demands_include_task_counts_per_column_and_keep_fields(self):
+        epic = self.svc.create_card(self.did, "epic", "Epic")
+        t1 = self.svc.create_card(self.did, "task", "Task one", parent_id=epic, complexity="low",
+                                  impact="low", risk="low", justification="index.html")
+        t2 = self.svc.create_card(self.did, "task", "Task two", parent_id=epic, complexity="low",
+                                  impact="low", risk="low", justification="index.html")
+        self.svc.create_card(self.did, "subtask", "A subtask", parent_id=t1)
+        self.store.conn.execute("UPDATE cards SET column_name='dev' WHERE id=?", (t2,))
+        code, body = self.req("/api/demands")
+        self.assertEqual(code, 200)
+        d = body["demands"][0]
+        for field in ("id", "title", "track", "phase", "status", "created_at", "project", "root",
+                      "messages", "last_activity"):
+            self.assertIn(field, d)
+        self.assertEqual(set(d["task_counts"]), set(flow.load().card_columns))
+        self.assertEqual(d["task_counts"]["planned"], 1)
+        self.assertEqual(d["task_counts"]["dev"], 1)
+        self.assertEqual(d["task_counts"]["done"], 0)
+        self.assertEqual(sum(d["task_counts"].values()), 2)
+
+    def test_page_is_pt_br_with_sidebar_filters_instead_of_select(self):
+        page = self.page()
+        self.assertIn('lang="pt-BR"', page)
+        self.assertIn("Now U See Me — painel", page)
+        self.assertIn('id="sidebar"', page)
+        self.assertIn('id="project-filter"', page)
+        self.assertIn('id="status-filter"', page)
+        self.assertIn('id="demand-list"', page)
+        self.assertNotIn('id="demand"', page)
+        self.assertNotIn("<select id=\"demand\"", page)
+        for marker in ("Carregando", "Demandas", "Projeto", "Todos os projetos", "Aberta",
+                       "Pronta para merge", "Cancelada"):
+            self.assertIn(marker, page)
+        for var in ("var(--foreground", "var(--muted-foreground", "var(--accent",
+                    "var(--border", "var(--card", "var(--background"):
+            self.assertIn(var, page)
+        for english in ("No demands yet", "Loading…", "Waiting for your decision", ">Approve<",
+                        ">Reject<", "No cards yet", "No documents yet", "No decisions yet",
+                        "Nothing said yet", "Decisions and moves", ">Thread<", ">Agents<",
+                        ">Documents<"):
+            self.assertNotIn(english, page)
+
+    def test_board_decision_records_pt_br_operator_message(self):
+        self.to_summary_gate()
+        code, res = self.req("/api/decide", {"demand_id": self.did, "gate": "summary", "verdict": "approved"})
+        self.assertEqual(code, 200, res)
+        row = self.store.conn.execute(
+            "SELECT text FROM messages WHERE demand_id=? AND session_id='board' ORDER BY id DESC LIMIT 1",
+            (self.did,)).fetchone()
+        self.assertIn("Aprovado no board: SUMMARY v1", row["text"])
+        self.assertNotIn("Approved on the board", row["text"])
+
+    def test_reject_decision_records_pt_br_reason_explanation(self):
+        self.to_summary_gate()
+        code, res = self.req("/api/decide", {"demand_id": self.did, "gate": "summary", "verdict": "rejected",
+                                             "reason": "ajuste o texto"})
+        self.assertEqual(code, 200, res)
+        row = self.store.conn.execute(
+            "SELECT text FROM messages WHERE demand_id=? AND session_id='board' ORDER BY id DESC LIMIT 1",
+            (self.did,)).fetchone()
+        self.assertIn("Rejeitado no board: SUMMARY v1. Motivo: ajuste o texto", row["text"])
+
+    def test_backend_errors_are_pt_br(self):
+        code, body = self.req("/api/demand/nao-existe")
+        self.assertEqual(code, 404)
+        self.assertNotIn("no such demand", body["error"])
+        code, body = self.req("/api/decide", {"demand_id": self.did, "gate": "summary", "verdict": "rejected"})
+        self.assertEqual(code, 409)
+        self.assertIn("motivo", body["error"])
+        self.assertNotIn("say why", body["error"])
+        try:
+            urllib.request.urlopen(self.base + "/", timeout=5)
+            self.fail("expected 401")
+        except urllib.error.HTTPError as e:
+            text = e.read().decode("utf-8")
+            self.assertIn("Abra o board", text)

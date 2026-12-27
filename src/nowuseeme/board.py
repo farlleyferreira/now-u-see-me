@@ -38,7 +38,18 @@ def demands(store: Store) -> list:
         "(SELECT count(*) FROM messages m WHERE m.demand_id=d.id) messages, "
         "(SELECT max(created_at) FROM messages m WHERE m.demand_id=d.id) last_activity "
         "FROM demands d JOIN projects p ON p.id=d.project_id ORDER BY d.created_at DESC").fetchall()
-    return [dict(r) for r in rows]
+    columns = flow_mod.load().card_columns
+    out = []
+    for row in rows:
+        d = dict(row)
+        counts = {c: 0 for c in columns}
+        for r in store.conn.execute(
+                "SELECT column_name, count(*) n FROM cards WHERE demand_id=? AND level='task' "
+                "GROUP BY column_name", (d["id"],)):
+            counts[r["column_name"]] = r["n"]
+        d["task_counts"] = counts
+        out.append(d)
+    return out
 
 
 def pending_gate(store: Store, fl, d) -> dict | None:
@@ -105,16 +116,16 @@ def demand_detail(store: Store, fl, demand_id: str) -> dict:
 def decide(svc: Service, demand_id: str, gate: str, verdict: str, reason: str | None) -> str:
     """A board click is the operator's decision: it is recorded as an operator message, then decided on it."""
     if verdict not in ("approved", "rejected"):
-        raise Refused("invalid", "verdict must be approved or rejected")
+        raise Refused("invalid", "o veredito deve ser aprovado ou rejeitado")
     if verdict == "rejected" and not (reason or "").strip():
-        raise Refused("reason_missing", "say why you reject, so the agent can fix it")
+        raise Refused("reason_missing", "explique o motivo da rejeição para o agente poder corrigir")
     d = svc._demand(demand_id)
     doc = svc.latest_document(demand_id, svc.flow.gate_documents.get(gate, gate))
     version = doc["version"] if doc else "?"
-    word = "Approved" if verdict == "approved" else "Rejected"
-    text = f"{word} on the board: {gate.upper()} v{version}." + (f" Reason: {reason.strip()}" if reason else "")
+    word = "Aprovado" if verdict == "approved" else "Rejeitado"
+    text = f"{word} no board: {gate.upper()} v{version}." + (f" Motivo: {reason.strip()}" if reason else "")
     if d["phase"] != _phase_of_gate(svc.flow, gate):
-        raise Refused("wrong_phase", f"demand is in phase {d['phase']}, not at the {gate} gate")
+        raise Refused("wrong_phase", f"a demanda está na fase {d['phase']}, não no portão {gate}")
     mid = svc.record_operator_message(text, session_id="board", demand_id=demand_id)
     return svc.decide(demand_id, gate, verdict, "operator", message_id=mid, reason=reason or None)
 
@@ -164,7 +175,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self._allowed_host():
-            return self._send(403, {"error": "bad host"})
+            return self._send(403, {"error": "host inválido"})
         url = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(url.query)
         if url.path == "/":
@@ -174,12 +185,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(303, b"", "text/plain", {
                     "Set-Cookie": f"{COOKIE}={self.token}; HttpOnly; SameSite=Strict; Path=/", "Location": "/"})
             if not self._authed():
-                return self._send(401, b"Open the board with the link printed by `now-u-see-me board`.",
+                return self._send(401, b"Abra o board com o link impresso por `now-u-see-me board`.",
                                   "text/plain; charset=utf-8")
             page = resources.files("nowuseeme").joinpath("board.html").read_bytes()
             return self._send(200, page, "text/html; charset=utf-8")
         if not self._authed():
-            return self._send(401, {"error": "unauthorized"})
+            return self._send(401, {"error": "não autorizado"})
         store = None
         try:
             store, _svc = self._open()
@@ -193,8 +204,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 try:
                     return self._send(200, demand_detail(store, fl, did))
                 except KeyError:
-                    return self._send(404, {"error": "no such demand"})
-            return self._send(404, {"error": "not found"})
+                    return self._send(404, {"error": "demanda não encontrada"})
+            return self._send(404, {"error": "não encontrado"})
         finally:
             if store:
                 store.close()
@@ -206,18 +217,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         except (ValueError, OSError):
             raw = b""
         if not self._allowed_host():
-            return self._send(403, {"error": "bad host"})
+            return self._send(403, {"error": "host inválido"})
         origin = self.headers.get("Origin") or ""
         if origin not in (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"):
-            return self._send(403, {"error": "bad origin"})
+            return self._send(403, {"error": "origem inválida"})
         if not self._authed():
-            return self._send(401, {"error": "unauthorized"})
+            return self._send(401, {"error": "não autorizado"})
         if urllib.parse.urlparse(self.path).path != "/api/decide":
-            return self._send(404, {"error": "not found"})
+            return self._send(404, {"error": "não encontrado"})
         try:
             body = json.loads(raw or b"{}")
         except ValueError:
-            return self._send(400, {"error": "bad json"})
+            return self._send(400, {"error": "JSON inválido"})
         store = None
         try:
             store, svc = self._open()
@@ -300,7 +311,7 @@ def ensure(launcher_cmd: list | None = None, timeout: float = 15.0) -> str:
             except ValueError:
                 pass
         time.sleep(0.2)
-    raise RuntimeError("the board did not start; run `now-u-see-me board --serve` to see why")
+    raise RuntimeError("o board não iniciou; rode `now-u-see-me board --serve` para ver o motivo")
 
 
 def stop() -> bool:

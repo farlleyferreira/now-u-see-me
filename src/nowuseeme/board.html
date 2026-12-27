@@ -1,25 +1,64 @@
 <!doctype html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Now U See Me — board</title>
+<title>Now U See Me — painel</title>
 <style>
-  :root { --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a; --fg:#e6e8ee; --muted:#8b93a7;
-          --accent:#7c9cff; --ok:#3fb68b; --warn:#e0a84a; --bad:#e5605f; }
+  :root {
+    --bg: var(--background, #0f1115);
+    --panel: var(--card, #171a21);
+    --panel2: var(--background, #1e222b);
+    --line: var(--border, #2a2f3a);
+    --fg: var(--foreground, #e6e8ee);
+    --muted: var(--muted-foreground, #8b93a7);
+    --link: var(--accent, #7c9cff);
+    --ok:#3fb68b; --warn:#e0a84a; --bad:#e5605f;
+    --header-h:55px;
+  }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
-  header { display:flex; align-items:center; gap:14px; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:5; }
+  header { display:flex; align-items:center; gap:14px; padding:12px 20px; min-height:var(--header-h); border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:10; }
   header h1 { font-size:16px; margin:0; letter-spacing:.3px; }
-  header h1 span { color:var(--accent); }
+  header h1 span { color:var(--link); }
   select, button, textarea { font:inherit; color:var(--fg); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
   button { cursor:pointer; }
   button.ok { background:var(--ok); border-color:var(--ok); color:#06130e; font-weight:600; }
   button.bad { background:transparent; border-color:var(--bad); color:var(--bad); font-weight:600; }
   .live { margin-left:auto; color:var(--muted); font-size:12px; }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--ok); margin-right:6px; vertical-align:middle; }
-  main { padding:16px 20px 40px; display:grid; gap:16px; grid-template-columns: minmax(0,1fr) 420px; }
-  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  .layout { display:grid; grid-template-columns:300px minmax(0,1fr); align-items:start; min-height:calc(100vh - var(--header-h)); }
+  .sidebar { position:sticky; top:var(--header-h); height:calc(100vh - var(--header-h)); overflow:hidden; display:flex; flex-direction:column; gap:8px; padding:14px 12px; border-right:1px solid var(--line); background:var(--panel); }
+  .side-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+  .side-title { font-size:13px; text-transform:uppercase; letter-spacing:.8px; color:var(--muted); font-weight:600; }
+  .field-label { font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); margin-top:2px; }
+  .sidebar select { width:100%; }
+  .pills { display:flex; flex-wrap:wrap; gap:6px; }
+  .pill { border:1px solid var(--line); background:var(--panel2); color:var(--muted); border-radius:999px; padding:3px 9px; font-size:12px; }
+  .pill.active { background:var(--link); border-color:var(--link); color:#0b1020; font-weight:600; }
+  .demand-list { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px; }
+  .demand-item { text-align:left; width:100%; display:flex; flex-direction:column; gap:4px; padding:8px 9px; border:1px solid var(--line); border-radius:9px; background:var(--panel2); color:var(--fg); }
+  .demand-item:hover { border-color:var(--link); }
+  .demand-item.active { border-color:var(--link); box-shadow:inset 3px 0 0 var(--link); }
+  .d-top { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; }
+  .d-title { font-weight:600; font-size:13px; }
+  .d-counts { display:inline-flex; flex-wrap:wrap; gap:3px; }
+  .d-count { font-size:10px; color:var(--muted); border:1px solid var(--line); border-radius:5px; padding:0 4px; white-space:nowrap; }
+  .d-count.has { color:var(--fg); border-color:var(--link); }
+  .d-meta { display:flex; flex-wrap:wrap; gap:4px 8px; font-size:11px; color:var(--muted); align-items:center; }
+  .d-phase { color:var(--link); }
+  .d-status { border:1px solid var(--line); border-radius:5px; padding:0 4px; }
+  .status-open { color:var(--link); border-color:var(--link); }
+  .status-ready_for_merge { color:var(--ok); border-color:var(--ok); }
+  .status-cancelled { color:var(--bad); border-color:var(--bad); }
+  .side-empty { color:var(--muted); padding:14px 6px; font-size:12px; text-align:center; }
+  main { padding:16px 20px 40px; display:grid; gap:16px; grid-template-columns: minmax(0,1fr) 420px; align-content:start; min-width:0; }
+  @media (max-width: 1150px) { main { grid-template-columns: 1fr; } }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    .sidebar { position:static; height:auto; max-height:45vh; border-right:0; border-bottom:1px solid var(--line); }
+    .demand-list { max-height:30vh; }
+  }
   .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
   .panel h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.8px; color:var(--muted); }
   .full { grid-column: 1 / -1; }
@@ -27,9 +66,9 @@
   .meta { color:var(--muted); font-size:12px; display:flex; gap:14px; flex-wrap:wrap; }
   .steps { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
   .step { padding:4px 10px; border-radius:999px; border:1px solid var(--line); color:var(--muted); font-size:12px; }
-  .step.done { color:var(--ok); border-color:#2c5a48; }
-  .step.now { color:#0b1020; background:var(--accent); border-color:var(--accent); font-weight:600; }
-  .gate { border:1px solid var(--warn); background:#2a2213; }
+  .step.done { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 45%, var(--line)); }
+  .step.now { color:#0b1020; background:var(--link); border-color:var(--link); font-weight:600; }
+  .gate { border:1px solid var(--warn); background:color-mix(in srgb, var(--warn) 12%, var(--panel)); }
   .gate h2 { color:var(--warn); }
   .doc { white-space:pre-wrap; background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:12px; max-height:420px; overflow:auto; font:13px/1.5 ui-monospace,Consolas,monospace; }
   .actions { display:flex; gap:10px; margin-top:10px; align-items:flex-start; flex-wrap:wrap; }
@@ -41,13 +80,15 @@
   .card .t { font-weight:600; font-size:13px; }
   .card .s { color:var(--muted); font-size:11px; margin-top:4px; display:flex; gap:6px; flex-wrap:wrap; }
   .tag { border:1px solid var(--line); border-radius:6px; padding:0 5px; }
-  .tag.high { color:var(--bad); border-color:#6a2c2c; } .tag.medium { color:var(--warn); border-color:#6a5222; } .tag.low { color:var(--ok); border-color:#2c5a48; }
+  .tag.high { color:var(--bad); border-color:color-mix(in srgb, var(--bad) 45%, var(--line)); }
+  .tag.medium { color:var(--warn); border-color:color-mix(in srgb, var(--warn) 45%, var(--line)); }
+  .tag.low { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 45%, var(--line)); }
   .thread { max-height:70vh; overflow:auto; display:flex; flex-direction:column; gap:10px; }
   .msg { border-left:3px solid var(--line); padding:4px 0 4px 10px; }
   .msg .who { font-weight:600; font-size:12px; }
   .msg .when { color:var(--muted); font-size:11px; margin-left:6px; font-weight:400; }
   .msg .txt { white-space:pre-wrap; margin-top:2px; }
-  .msg.operator { background:#14203a; border-radius:0 8px 8px 0; }
+  .msg.operator { background:color-mix(in srgb, var(--link) 14%, var(--panel)); border-radius:0 8px 8px 0; }
   .agents { display:grid; grid-template-columns: repeat(auto-fill,minmax(180px,1fr)); gap:8px; }
   .agent { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:12px; }
   .agent b { font-size:13px; }
@@ -57,24 +98,63 @@
   td, th { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); }
   .empty { color:var(--muted); padding:30px; text-align:center; }
   .err { color:var(--bad); margin-left:8px; }
-  a.link { color:var(--accent); cursor:pointer; }
+  a.link { color:var(--link); cursor:pointer; }
 </style>
 </head>
 <body>
 <header>
   <h1>Now <span>U</span> See Me</h1>
-  <select id="demand"></select>
-  <span class="live"><span class="dot"></span><span id="live">live</span></span>
+  <span class="live"><span class="dot"></span><span id="live">ao vivo</span></span>
 </header>
-<main id="app"><div class="empty full">Loading…</div></main>
+<div class="layout">
+  <aside id="sidebar" class="sidebar" aria-label="Demandas">
+    <div class="side-head">
+      <span class="side-title">Demandas</span>
+      <span id="demand-count" class="muted"></span>
+    </div>
+    <label class="field-label" for="project-filter">Projeto</label>
+    <select id="project-filter"><option value="">Todos os projetos</option></select>
+    <div class="field-label">Status</div>
+    <div id="status-filter" class="pills" role="group" aria-label="Filtrar por status">
+      <button type="button" class="pill active" data-status="">Todos</button>
+      <button type="button" class="pill" data-status="open">Aberta</button>
+      <button type="button" class="pill" data-status="ready_for_merge">Pronta para merge</button>
+      <button type="button" class="pill" data-status="cancelled">Cancelada</button>
+    </div>
+    <div id="demand-list" class="demand-list" aria-live="polite"></div>
+  </aside>
+  <main id="app"><div class="empty full">Carregando…</div></main>
+</div>
 <script>
 const COLORS = {"product-agent":"#7c9cff","scout-agent":"#58c4dc","architect-agent":"#b48cff","planner-agent":"#e0a84a",
   "developer-agent":"#3fb68b","security-agent":"#e5605f","qa-agent":"#f08ac0","manager-agent":"#c7cdd9","data-agent":"#9bd35a",
   "operator":"#ffd166","host":"#8b93a7"};
-const PHASE_LABEL = {interview:"Interview", prd_review:"PRD approval", assessment:"Assessment", trd_draft:"TRD draft",
-  trd_review:"TRD approval", planning:"Planning", plan_review:"Plan review", execution:"Execution", validation:"Validation",
-  summary_review:"Summary approval", ready_for_merge:"Ready for merge"};
-let current = null, lastJson = "", openDoc = null;
+const PHASE_LABEL = {interview:"Entrevista", prd_review:"Aprovação do PRD", assessment:"Avaliação", trd_draft:"Rascunho do TRD",
+  trd_review:"Aprovação do TRD", planning:"Planejamento", plan_review:"Revisão do plano", execution:"Execução", validation:"Validação",
+  summary_review:"Aprovação do resumo", ready_for_merge:"Pronta para merge"};
+const STATUS_LABEL = {open:"Aberta", ready_for_merge:"Pronta para merge", cancelled:"Cancelada"};
+const VERDICT_LABEL = {approved:"Aprovado", rejected:"Rejeitado", approved_with_condition:"Aprovado com condição"};
+const AGENT_LABEL = {"product-agent":"Agente de produto", "scout-agent":"Agente de exploração",
+  "architect-agent":"Agente de arquitetura", "planner-agent":"Agente de planejamento",
+  "developer-agent":"Agente de desenvolvimento", "security-agent":"Agente de segurança", "qa-agent":"Agente de QA",
+  "manager-agent":"Agente gerente", "data-agent":"Agente de dados", "operator":"Você", "host":"Anfitrião"};
+const COLUMN_LABEL = {planned:"Planejado", dev:"Desenvolvimento", security:"Segurança", qa:"QA", validation:"Validação", done:"Concluído"};
+const COLUMN_SHORT = {planned:"PL", dev:"DEV", security:"SEG", qa:"QA", validation:"VAL", done:"OK"};
+const LEVEL_LABEL = {epic:"Épico", task:"Tarefa", subtask:"Subtarefa"};
+const SCORE_LABEL = {low:"baixo", medium:"médio", high:"alto"};
+const FIELD_LABEL = {complexity:"Complexidade", impact:"Impacto", risk:"Risco"};
+const DOC_LABEL = {prd:"PRD", trd:"TRD", summary:"Resumo", prd_agent:"PRD (agentes)", trd_agent:"TRD (agentes)"};
+const TRACK_LABEL = {standard:"padrão", reinforced:"reforçada", lean:"enxuta"};
+const KIND_LABEL = {message:"mensagem", consult:"consulta", intervention:"intervenção", handoff:"passagem", system:"sistema", operator:"operador"};
+const phaseLabel = (p) => PHASE_LABEL[p] || p;
+const statusLabel = (s) => STATUS_LABEL[s] || s;
+const verdictLabel = (v) => VERDICT_LABEL[v] || v;
+const agentLabel = (a) => AGENT_LABEL[a] || a;
+const columnLabel = (c) => COLUMN_LABEL[c] || c;
+const docLabel = (k) => DOC_LABEL[k] || String(k).toUpperCase();
+const trackLabel = (t) => TRACK_LABEL[t] || t;
+const stateLabel = (s) => COLUMN_LABEL[s] || PHASE_LABEL[s] || s;
+let current = null, lastJson = "", openDoc = null, projectFilter = "", statusFilter = "";
 const $ = (s) => document.querySelector(s);
 function el(tag, attrs={}, ...kids) {
   const e = document.createElement(tag);
@@ -82,20 +162,55 @@ function el(tag, attrs={}, ...kids) {
   for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
   return e;
 }
-const when = (t) => t ? new Date(t*1000).toLocaleString() : "—";
-const num = (v) => (v === null || v === undefined) ? "—" : Number(v).toLocaleString();
+const when = (t) => t ? new Date(t*1000).toLocaleString("pt-BR") : "—";
+const num = (v) => (v === null || v === undefined) ? "—" : Number(v).toLocaleString("pt-BR");
 async function api(path, opts) {
   const r = await fetch(path, Object.assign({credentials:"same-origin"}, opts||{}));
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.status);
   return j;
 }
+function demandItem(d) {
+  const counts = d.task_counts || {};
+  const cols = Object.keys(counts);
+  return el("button", {type:"button", class:"demand-item" + (d.id === current ? " active" : ""),
+      onclick: () => { current = d.id; lastJson = ""; refresh(); }},
+    el("div", {class:"d-top"},
+      el("span", {class:"d-title"}, d.title),
+      el("span", {class:"d-counts"}, cols.map(c => el("span", {class:"d-count" + (counts[c] ? " has" : ""),
+        title: `${columnLabel(c)}: ${counts[c]}`}, `${COLUMN_SHORT[c] || c} ${counts[c]}`)))),
+    el("div", {class:"d-meta"},
+      el("span", {class:"d-project"}, d.project),
+      el("span", {class:"d-phase"}, phaseLabel(d.phase)),
+      el("span", {class:"d-status status-" + d.status}, statusLabel(d.status))));
+}
 async function loadDemands() {
   const {demands} = await api("/api/demands");
-  const sel = $("#demand"); const keep = current || (demands[0] && demands[0].id);
-  sel.replaceChildren(...demands.map(d => el("option", {value:d.id}, `${d.title} — ${d.project} (${PHASE_LABEL[d.phase]||d.phase})`)));
-  if (keep) { sel.value = keep; current = keep; }
-  if (!demands.length) $("#app").replaceChildren(el("div", {class:"empty full"}, "No demands yet. Type /now-u-see-me <your request> in Hermes."));
+  const pf = $("#project-filter");
+  const projects = [...new Set(demands.map(d => d.project))].sort((a,b) => a.localeCompare(b, "pt-BR"));
+  if (projectFilter && !projects.includes(projectFilter)) projectFilter = "";
+  const key = projects.join("\u0000");
+  if (pf.dataset.projects !== key) {
+    pf.replaceChildren(el("option", {value:""}, "Todos os projetos"), ...projects.map(p => el("option", {value:p}, p)));
+    pf.dataset.projects = key;
+  }
+  if (pf.value !== projectFilter) pf.value = projectFilter;
+  const visible = demands.filter(d =>
+    (!projectFilter || d.project === projectFilter) && (!statusFilter || d.status === statusFilter));
+  const selected = visible.some(d => d.id === current) ? current : (visible[0] ? visible[0].id : null);
+  if (selected !== current) { current = selected; lastJson = ""; }
+  const count = $("#demand-count");
+  if (count) count.textContent = `${visible.length} de ${demands.length}`;
+  const list = $("#demand-list");
+  if (visible.length) list.replaceChildren(...visible.map(demandItem));
+  else list.replaceChildren(el("div", {class:"side-empty"},
+    demands.length ? "Nenhuma demanda com esses filtros." : "Nenhuma demanda ainda."));
+  if (!demands.length) {
+    $("#app").replaceChildren(el("div", {class:"empty full"}, "Nenhuma demanda ainda. Digite /now-u-see-me <seu pedido> no Hermes."));
+  } else if (!visible.length) {
+    $("#app").replaceChildren(el("div", {class:"empty full"}, "Nenhuma demanda com os filtros atuais."));
+  }
+  return visible;
 }
 async function refresh() {
   try {
@@ -103,20 +218,21 @@ async function refresh() {
     if (!current) return;
     const data = await api("/api/demand/" + encodeURIComponent(current));
     const j = JSON.stringify(data);
-    $("#live").textContent = "live · " + new Date().toLocaleTimeString();
+    $("#live").textContent = "ao vivo · " + new Date().toLocaleTimeString("pt-BR");
     if (j === lastJson) return;
     lastJson = j; render(data);
-  } catch (e) { $("#live").textContent = "offline: " + e.message; }
+  } catch (e) { $("#live").textContent = "sem conexão: " + e.message; }
 }
 function render(d) {
   const dem = d.demand, idx = d.phases.indexOf(dem.phase);
   const head = el("section", {class:"panel full"},
     el("div", {class:"title"}, dem.title),
-    el("div", {class:"meta"}, el("span", {}, dem.id), el("span", {}, "project: " + dem.project),
-       el("span", {}, "track: " + (dem.track || "not set yet")), el("span", {}, "status: " + dem.status),
-       el("span", {}, "branch: " + (dem.branch || "—"))),
-    el("div", {class:"steps"}, d.phases.map((p,i) => el("span", {class:"step " + (i < idx ? "done" : i === idx ? "now" : "")}, PHASE_LABEL[p] || p))),
-    d.track_known ? null : el("div", {class:"muted", style:"margin-top:6px;font-size:12px"}, "Phases shown for the standard track until the product agent proposes one."));
+    el("div", {class:"meta"}, el("span", {}, dem.id), el("span", {}, "projeto: " + dem.project),
+       el("span", {}, "trilha: " + (dem.track ? trackLabel(dem.track) : "ainda não definida")),
+       el("span", {}, "status: " + statusLabel(dem.status)),
+       el("span", {}, "ramo: " + (dem.branch || "—"))),
+    el("div", {class:"steps"}, d.phases.map((p,i) => el("span", {class:"step " + (i < idx ? "done" : i === idx ? "now" : "")}, phaseLabel(p)))),
+    d.track_known ? null : el("div", {class:"muted", style:"margin-top:6px;font-size:12px"}, "Fases mostradas para a trilha padrão até o agente de produto propor uma."));
   const parts = [head];
   if (d.gate) parts.push(renderGate(d));
   parts.push(renderKanban(d));
@@ -127,12 +243,12 @@ function render(d) {
 }
 function renderGate(d) {
   const g = d.gate, box = el("section", {class:"panel gate full"});
-  box.append(el("h2", {}, "Waiting for your decision — " + g.gate.toUpperCase()));
-  if (!g.document) { box.append(el("div", {class:"muted"}, "The " + g.gate.toUpperCase() + " is still being written by the agents.")); return box; }
-  if (g.decided) { box.append(el("div", {}, `You decided v${g.document.version}: ${g.verdict}. The team continues when the chat session resumes.`)); return box; }
-  box.append(el("div", {class:"meta", style:"margin-bottom:8px"}, `version ${g.document.version} · by ${g.document.author} · ${when(g.document.created_at)}`),
+  box.append(el("h2", {}, "Aguardando sua decisão — " + docLabel(g.gate).toUpperCase()));
+  if (!g.document) { box.append(el("div", {class:"muted"}, "O documento de " + docLabel(g.gate).toUpperCase() + " ainda está sendo escrito pelos agentes.")); return box; }
+  if (g.decided) { box.append(el("div", {}, `Você decidiu v${g.document.version}: ${verdictLabel(g.verdict)}. A equipe continua quando a sessão do chat for retomada.`)); return box; }
+  box.append(el("div", {class:"meta", style:"margin-bottom:8px"}, `versão ${g.document.version} · por ${agentLabel(g.document.author)} · ${when(g.document.created_at)}`),
              el("div", {class:"doc"}, g.document.content));
-  const reason = el("textarea", {placeholder:"Reason (required to reject; optional to approve)"});
+  const reason = el("textarea", {placeholder:"Motivo (obrigatório para rejeitar; opcional para aprovar)"});
   const err = el("span", {class:"err"});
   const send = async (verdict) => {
     err.textContent = "";
@@ -141,61 +257,69 @@ function renderGate(d) {
           lastJson = ""; refresh(); }
     catch (e) { err.textContent = e.message; }
   };
-  box.append(el("div", {class:"actions"}, reason, el("button", {class:"ok", onclick:() => send("approved")}, "Approve"),
-                el("button", {class:"bad", onclick:() => send("rejected")}, "Reject"), err),
-             el("div", {class:"muted", style:"font-size:12px;margin-top:6px"}, "Comments, priorities and answers to blockers go through the chat."));
+  box.append(el("div", {class:"actions"}, reason, el("button", {class:"ok", onclick:() => send("approved")}, "Aprovar"),
+                el("button", {class:"bad", onclick:() => send("rejected")}, "Rejeitar"), err),
+             el("div", {class:"muted", style:"font-size:12px;margin-top:6px"}, "Comentários, prioridades e respostas a bloqueios são feitos pelo chat."));
   return box;
 }
 function renderKanban(d) {
   const cols = d.columns.map(c => {
     const cards = d.cards.filter(x => x.column_name === c && x.level !== "epic");
-    return el("div", {class:"col"}, el("h3", {}, el("span", {}, c), el("span", {}, cards.length)),
+    return el("div", {class:"col"}, el("h3", {}, el("span", {}, columnLabel(c)), el("span", {}, cards.length)),
       cards.map(k => el("div", {class:"card"}, el("div", {class:"t"}, k.title),
-        el("div", {class:"s"}, el("span", {class:"tag"}, k.level), k.assignee ? el("span", {style:"color:" + (COLORS[k.assignee]||"inherit")}, k.assignee) : null,
-          ["complexity","impact","risk"].map(f => k[f] ? el("span", {class:"tag " + k[f]}, f[0].toUpperCase() + ":" + k[f]) : null),
-          k.criteria_total ? el("span", {class:"tag"}, `criteria ${k.criteria_verified}/${k.criteria_total}`) : null))));
+        el("div", {class:"s"}, el("span", {class:"tag"}, LEVEL_LABEL[k.level] || k.level),
+          k.assignee ? el("span", {style:"color:" + (COLORS[k.assignee]||"inherit")}, agentLabel(k.assignee)) : null,
+          ["complexity","impact","risk"].map(f => k[f] ? el("span", {class:"tag " + k[f]}, `${FIELD_LABEL[f]}: ${SCORE_LABEL[k[f]] || k[f]}`) : null),
+          k.criteria_total ? el("span", {class:"tag"}, `critérios ${k.criteria_verified}/${k.criteria_total}`) : null))));
   });
   const epics = d.cards.filter(x => x.level === "epic");
-  return el("section", {class:"panel full"}, el("h2", {}, "Cards"),
-    epics.length ? el("div", {class:"meta", style:"margin-bottom:8px"}, "Epics: " + epics.map(e => e.title).join(" · ")) : null,
-    d.cards.length ? el("div", {class:"kanban"}, cols) : el("div", {class:"muted"}, "No cards yet — the planner creates them after the plan is approved (or the product agent, on the lean track)."));
+  return el("section", {class:"panel full"}, el("h2", {}, "Cartões"),
+    epics.length ? el("div", {class:"meta", style:"margin-bottom:8px"}, "Épicos: " + epics.map(e => e.title).join(" · ")) : null,
+    d.cards.length ? el("div", {class:"kanban"}, cols) : el("div", {class:"muted"}, "Ainda não há cartões — o agente de planejamento os cria depois que o plano é aprovado (ou o agente de produto, na trilha enxuta)."));
 }
 function renderAgents(d) {
   const a = d.agent_activity;
-  return el("section", {class:"panel"}, el("h2", {}, "Agents"),
+  return el("section", {class:"panel"}, el("h2", {}, "Agentes"),
     el("div", {class:"agents"}, d.agents.map(n => {
       const x = a[n];
       return el("div", {class:"agent" + (x && x.working ? " working" : "")},
-        el("b", {style:"color:" + COLORS[n]}, n), el("div", {class:"muted"}, x ? (x.working ? "working now" : "last seen " + when(x.last)) : "not called yet"),
-        x ? el("div", {}, `${x.calls} calls · in ${num(x.input)} · out ${num(x.output)}`) : null);
+        el("b", {style:"color:" + COLORS[n]}, agentLabel(n)),
+        el("div", {class:"muted"}, x ? (x.working ? "trabalhando agora" : "visto por último " + when(x.last)) : "ainda não chamado"),
+        x ? el("div", {}, `${x.calls} chamadas · entrada ${num(x.input)} · saída ${num(x.output)}`) : null);
     })));
 }
 function renderDocs(d) {
-  if (!d.documents.length) return el("section", {class:"panel"}, el("h2", {}, "Documents"), el("div", {class:"muted"}, "No documents yet."));
+  if (!d.documents.length) return el("section", {class:"panel"}, el("h2", {}, "Documentos"), el("div", {class:"muted"}, "Ainda não há documentos."));
   const latest = {}; d.documents.forEach(x => latest[x.kind] = x);
   const view = el("div");
-  const show = (x) => { openDoc = x.kind + x.version; view.replaceChildren(el("div", {class:"meta", style:"margin:8px 0"}, `${x.kind.toUpperCase()} v${x.version} · ${x.author} · ${when(x.created_at)}`), el("div", {class:"doc"}, x.content)); };
-  const list = el("div", {class:"meta"}, d.documents.map(x => el("a", {class:"link", onclick:() => show(x)}, `${x.kind.toUpperCase()} v${x.version}`)));
-  const box = el("section", {class:"panel"}, el("h2", {}, "Documents (also exported to docs/now-u-see-me/ in the project)"), list, view);
+  const show = (x) => { openDoc = x.kind + x.version; view.replaceChildren(el("div", {class:"meta", style:"margin:8px 0"}, `${docLabel(x.kind)} v${x.version} · ${agentLabel(x.author)} · ${when(x.created_at)}`), el("div", {class:"doc"}, x.content)); };
+  const list = el("div", {class:"meta"}, d.documents.map(x => el("a", {class:"link", onclick:() => show(x)}, `${docLabel(x.kind)} v${x.version}`)));
+  const box = el("section", {class:"panel"}, el("h2", {}, "Documentos (também exportados para docs/now-u-see-me/ no projeto)"), list, view);
   const pick = d.documents.find(x => x.kind + x.version === openDoc); if (pick) show(pick);
   return box;
 }
 function renderHistory(d) {
-  const rows = d.decisions.map(x => el("tr", {}, el("td", {}, when(x.created_at)), el("td", {}, x.gate.toUpperCase() + " v" + (x.doc_version ?? "?")),
-    el("td", {}, x.verdict), el("td", {}, x.by_proxy ? "assistant (by proxy)" : "you"), el("td", {}, x.reason || x.condition || "")));
-  const tr = d.transitions.slice(0, 15).map(x => el("tr", {}, el("td", {}, when(x.created_at)), el("td", {}, x.card_id || "demand"),
-    el("td", {}, (x.from_state || "—") + " → " + x.to_state), el("td", {}, x.actor), el("td", {}, x.reason || "")));
-  return el("section", {class:"panel"}, el("h2", {}, "Decisions and moves"),
-    rows.length ? el("table", {}, rows) : el("div", {class:"muted"}, "No decisions yet."),
+  const rows = d.decisions.map(x => el("tr", {}, el("td", {}, when(x.created_at)), el("td", {}, docLabel(x.gate).toUpperCase() + " v" + (x.doc_version ?? "?")),
+    el("td", {}, verdictLabel(x.verdict)), el("td", {}, x.by_proxy ? "assistente (por procuração)" : "você"), el("td", {}, x.reason || x.condition || "")));
+  const tr = d.transitions.slice(0, 15).map(x => el("tr", {}, el("td", {}, when(x.created_at)), el("td", {}, x.card_id || "demanda"),
+    el("td", {}, (x.from_state ? stateLabel(x.from_state) : "—") + " → " + stateLabel(x.to_state)), el("td", {}, agentLabel(x.actor)), el("td", {}, x.reason || "")));
+  return el("section", {class:"panel"}, el("h2", {}, "Decisões e movimentos"),
+    rows.length ? el("table", {}, rows) : el("div", {class:"muted"}, "Ainda não há decisões."),
     el("div", {style:"height:10px"}), tr.length ? el("table", {}, tr) : null);
 }
 function renderThread(d) {
-  return el("section", {class:"panel"}, el("h2", {}, "Thread"),
+  return el("section", {class:"panel"}, el("h2", {}, "Conversa"),
     el("div", {class:"thread"}, d.messages.length ? d.messages.map(m => el("div", {class:"msg" + (m.author === "operator" ? " operator" : ""), style:"border-left-color:" + (COLORS[m.author] || "var(--line)")},
-      el("div", {class:"who", style:"color:" + (COLORS[m.author] || "inherit")}, m.author === "operator" ? "you" : m.author, el("span", {class:"when"}, (m.kind !== "message" ? m.kind + " · " : "") + when(m.created_at))),
-      el("div", {class:"txt"}, m.text))) : el("div", {class:"muted"}, "Nothing said yet.")));
+      el("div", {class:"who", style:"color:" + (COLORS[m.author] || "inherit")}, m.author === "operator" ? "você" : agentLabel(m.author), el("span", {class:"when"}, (m.kind !== "message" ? (KIND_LABEL[m.kind] || m.kind) + " · " : "") + when(m.created_at))),
+      el("div", {class:"txt"}, m.text))) : el("div", {class:"muted"}, "Nada foi dito ainda.")));
 }
-$("#demand").addEventListener("change", (e) => { current = e.target.value; lastJson = ""; refresh(); });
+$("#project-filter").addEventListener("change", (e) => { projectFilter = e.target.value; lastJson = ""; refresh(); });
+$("#status-filter").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-status]"); if (!btn) return;
+  statusFilter = btn.dataset.status;
+  for (const b of document.querySelectorAll("#status-filter .pill")) b.classList.toggle("active", b === btn);
+  lastJson = ""; refresh();
+});
 refresh(); setInterval(refresh, 3000);
 </script>
 </body>
