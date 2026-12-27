@@ -31,3 +31,12 @@ Origem: teste de saída da v0.1 com 5 sites (2026-12-26).
    todos os papéis; todo contexto relido a cada sessão. A investigar: execução direta agente→agente sem voltar ao
    host, paralelizar tasks independentes, modelo barato onde couber, limite de chamadas por papel proporcional à
    complexidade, hook em processo persistente.
+10. **Marcação "por procuração" falhou no teste** — as 8 decisões dos 5 sites foram tomadas pelo assistente, mas
+    ficaram gravadas como do operador (`by_proxy=0`). Causa provável: o servidor MCP do host é de longa duração e lê
+    `proxy_mode` só ao iniciar, antes de o modo ser ligado. Corrigir: ler a configuração a cada decisão. Decidir se as
+    8 decisões devem ser corrigidas no banco.
+11. **QA aceitou verificação estática** — no todo-app, o AC-08 (estado sobrevive ao recarregar) foi marcado como
+    verificado por leitura de código, sem teste real. Critério verificado deveria exigir um teste executado.
+12. **Épicos não fecham** — no todo-app os 3 épicos ficaram em `planned` com todas as tasks prontas.
+13. **Quedas simuladas não testadas** — o critério da v0.1 inclui "zero perda de estado em quedas simuladas";
+    o teste dos 5 sites não simulou quedas.
