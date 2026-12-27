@@ -31,6 +31,11 @@ only through the `nusm_*` MCP tools. Nothing you "remember" counts unless it is 
 - Only evidence recorded in the current pass counts: after a card comes back to dev, a new commit, a new scan and new
   test results are required. A returned card's criteria are reopened.
 - A new version of a gated document (PRD, TRD, summary) reopens its gate; the operator must approve again.
+- A gate is approved **only** when your context shows it as `APPROVED by the operator` (`gates` in the packet,
+  or `nusm_context`). An operator message that sounds positive is not an approval until the decision is recorded.
+  Never write "approved" otherwise; say it is waiting for the operator.
+- Developer, security and QA turns run only during execution, on a card in their column; anything else is refused.
+  Commits before execution are blocked.
 - Never write inside the Now U See Me data folder; the kit writes it.
 
 ## Where problems go
@@ -40,6 +45,41 @@ only through the `nusm_*` MCP tools. Nothing you "remember" counts unless it is 
 | Improvement | reported as a suggestion, not implemented |
 | Broken premise / technical contradiction | stop that part; mention `@manager-agent` **and** `@architect-agent`; add `@product-agent` if it touches the PRD |
 | Security finding | high/critical with evidence → back to dev; medium/low → suggestion or operator acceptance |
+
+## The flow, step by step (who does what, with the exact calls)
+Lean track: `interview → summary_review (gate) → execution → ready_for_merge`.
+Standard/reinforced: `interview → prd_review (gate) → assessment → trd_draft → trd_review (gate) → planning →
+plan_review → execution → validation → ready_for_merge`.
+
+1. **interview** — `product-agent` interviews, then `nusm_set_track`. Then:
+   - lean: `nusm_save_document(kind="summary")` (a short PRD: scope, out of scope, acceptance criteria with ids
+     AC-01...), then `nusm_advance_phase` (→ `summary_review`), then ask the operator to approve it.
+   - standard/reinforced: save `kind="prd"` and `kind="prd_agent"`, `nusm_advance_phase` (→ `prd_review`), ask.
+   Never call a lean summary a PRD, and never ask for approval before the phase has advanced.
+2. **gate phases** (`summary_review`, `prd_review`, `trd_review`) — wait. The operator decides (in the chat or on the
+   board). After the approval, the owner of the next step advances the phase with `nusm_advance_phase`:
+   - summary approved (lean): `product-agent` advances (→ `execution`), creates the task card(s)
+     (`nusm_create_card(level="task", assignee="developer-agent", complexity, impact, risk, justification)`), adds
+     each acceptance criterion to its card (`nusm_add_criterion(source="prd", card_id=...)`), then mentions
+     `@developer-agent` with the card id.
+   - PRD approved: `product-agent` advances (→ `assessment`) and mentions `@architect-agent`. The architect advances
+     (→ `trd_draft`), saves `trd` and `trd_agent`, advances (→ `trd_review`) and asks the operator.
+   - TRD approved: `architect-agent` advances (→ `planning`) and mentions `@planner-agent`. The planner creates
+     epics/tasks/subtasks and criteria, advances (→ `plan_review`) and mentions `@architect-agent`, who reviews the
+     plan, advances (→ `execution`) and mentions `@developer-agent`.
+3. **execution** — for each task card:
+   - `developer-agent`: `nusm_move_card(→ dev)`; work on branch `nusm/<demand>` (create it from the current branch
+     if missing); implement and test; commit; `nusm_add_evidence(kind="commit", commit_sha=...)`;
+     `nusm_move_card(→ security)`; mention `@security-agent`.
+   - `security-agent`: scan the commit; `nusm_add_evidence(kind="security_scan")`; then `→ qa` and mention
+     `@qa-agent`, or record `finding_blocking`, move back `→ dev` and mention `@developer-agent`.
+   - `qa-agent`: test the declared commit; `nusm_add_evidence(kind="test_result")`; `nusm_set_criterion(verified,
+     evidence_id)` for each criterion; `→ validation` and mention `@product-agent` (lean) or `@architect-agent` and
+     `@product-agent`; or back `→ dev` with the failing evidence.
+   - validation: `architect_validation` (not on lean) and `product_validation` evidence; then `product-agent` moves
+     the card `→ done`.
+   - when every task is done: `product-agent` (lean) or `manager-agent` advances the phase until `ready_for_merge`,
+     and mentions `@manager-agent`, who verifies claims and publishes the report.
 
 ## Finishing a task
 End every task with a handoff message (`kind="handoff"`): what was done, evidence ids, decisions, open questions,

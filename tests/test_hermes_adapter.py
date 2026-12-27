@@ -134,14 +134,14 @@ class HermesAdapterTest(TempHome):
 
     def test_run_agent_uses_the_agent_profile(self):
         r = FakeRunner(results=[(0, "done", "")])
-        hermes.run_agent(self.svc, self.did, "security-agent", "scan", runner=r)
+        hermes.run_agent(self.svc, self.did, "security-agent", "scan", runner=r)  # interview: read-only risk look
         cmd, kw = r.calls[0]
         self.assertEqual(cmd[:3], ["hermes", "-p", "nusm-security"])
         self.assertEqual(kw["cwd"], str(self.home))
 
     def test_run_agent_fresh_session_lean_flags(self):
         r = FakeRunner(results=[(0, "done", "")])
-        res = hermes.run_agent(self.svc, self.did, "developer-agent", "implement", runner=r)
+        res = hermes.run_agent(self.svc, self.did, "developer-agent", "implement", runner=r, consult=True)
         self.assertTrue(res["ok"])
         cmd, kw = r.calls[0]
         self.assertIn("--ignore-rules", cmd)
@@ -151,7 +151,7 @@ class HermesAdapterTest(TempHome):
 
     def test_provider_fallback_order_on_quota(self):
         r = FakeRunner(results=[(1, "", "Error: usage limit reached"), (1, "", "429 rate limit"), (0, "ok", "")])
-        res = hermes.run_agent(self.svc, self.did, "qa-agent", "test", runner=r)
+        res = hermes.run_agent(self.svc, self.did, "qa-agent", "test", runner=r, consult=True)
         self.assertEqual([a["provider"] for a in res["attempts"]], ["anthropic", "openai-codex", "nous"])
         self.assertEqual(res["provider"], "nous")
         self.assertEqual(self.store.conn.execute("SELECT count(*) FROM runs WHERE status='operational_failure'")
@@ -160,7 +160,7 @@ class HermesAdapterTest(TempHome):
 
     def test_non_quota_failure_does_not_switch_provider(self):
         r = FakeRunner(results=[(1, "", "SyntaxError in tool")])
-        res = hermes.run_agent(self.svc, self.did, "qa-agent", "test", runner=r)
+        res = hermes.run_agent(self.svc, self.did, "qa-agent", "test", runner=r, consult=True)
         self.assertFalse(res["ok"])
         self.assertEqual(len(res["attempts"]), 1)
 

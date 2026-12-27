@@ -15,8 +15,12 @@ AGENTS = {
             "Propose the track (lean/standard/reinforced) from the interview. Ask explicitly about personal data, "
             "authentication, permissions and data migration; any of them means at least `standard`.",
             "In v0.1, before the track is fixed, ask `@security-agent` for a read-only risk look at the code the demand touches.",
+            "On the lean track the document is the `summary` (kind=summary), not a PRD. Save it, advance the phase "
+            "to summary_review, and only then present it to the operator.",
             "Present the PRD (or lean summary) to the operator and wait for their decision. Never record it yourself "
             "without the operator's message.",
+            "After the lean summary is approved: advance to execution, create the task card(s) for developer-agent "
+            "with complexity/impact/risk, attach every acceptance criterion to its card, and mention @developer-agent.",
             "At the end, validate the delivery against the PRD and record `product_validation` evidence.",
         ],
         "never": ["Write code.", "Widen scope without an approved decision.", "Approve a gate."],

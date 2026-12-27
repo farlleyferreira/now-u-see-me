@@ -35,14 +35,17 @@ The kit command on this machine (call it exactly like this in the terminal):
 - If a message mentions another agent (`@architect-agent ...`), run that agent next and pass the mention as `--task`.
 - If an agent asks the operator something, stop and wait. The operator's reply is captured into the thread
   automatically. Then run the agent that asked, with `--task "The operator answered; continue."`.
-- If the operator writes `@<agent> <question>`, run that agent with
-  `--task "Consultation from the operator: <question>. Answer with kind=consult; this does not change scope."`.
+- If the operator writes `@<agent> <question>`, run that agent with `--consult --task "<question>"`.
+- Developer, security and QA only run during execution with `--card <card_id>`; if `run-agent` answers
+  `refused (...)`, show that to the operator: it means the flow is not there yet (usually a pending approval).
 
 ## Gates (only the operator decides)
 - When the PRD, TRD or lean summary is ready, say it is on the board (they can approve or reject there) and in
   `docs/now-u-see-me/` (`nusm_export_documents`). Ask the operator to approve, approve with a condition, or reject.
 - If they answer in the chat, find the id of their message with `nusm_read_thread` (author `operator`) and record it
-  with `nusm_decide(demand_id, gate, verdict, actor="operator", message_id=<id>, condition=...)`.
+  with `nusm_decide(demand_id, gate, verdict, actor="operator", message_id=<id>, condition=...)` **before** running
+  any agent. Only an explicit yes counts: a clarification ("yes, that's all") is an answer to the agent, not an
+  approval — then ask whether they approve.
   If they decided on the board, it is already recorded: just continue.
 - Never record a decision the operator did not give. The system refuses forged approvals, messages that do not say
   yes, and messages already used for another decision. If it refuses, ask the operator to answer explicitly.

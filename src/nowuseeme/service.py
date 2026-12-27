@@ -49,6 +49,11 @@ MOVE_ROLES = {
 }
 
 
+WORK_PHASES = ("execution", "validation")
+# Card-bound agents work only on a card in their own column, during execution.
+CARD_AGENT_COLUMNS = {"developer-agent": ("planned", "dev"), "security-agent": ("security",), "qa-agent": ("qa",)}
+
+
 class Refused(Exception):
     def __init__(self, code: str, reason: str):
         super().__init__(f"{code}: {reason}")
@@ -440,6 +445,47 @@ class Service:
         self._commit("session", [self._ins("sessions", {"session_id": session_id, "agent": agent,
                                                          "demand_id": demand_id, "card_id": card_id,
                                                          "created_at": now()})])
+
+    # ---- turn guard ----------------------------------------------------------------------------
+    def check_turn(self, demand_id, agent, card_id=None, consult=False) -> None:
+        """Refuse an agent turn that the flow does not allow right now (checked before any session starts)."""
+        d = self._demand(demand_id)
+        if agent not in self.flow.agents:
+            raise Refused("unknown_agent", agent)
+        if consult:
+            return  # a consultation answers a question; commits are still blocked outside execution by the hook
+        if d["status"] != "open":
+            raise Refused("closed", f"demand is {d['status']}")
+        if agent == "planner-agent" and d["phase"] not in ("planning", "plan_review"):
+            raise Refused("wrong_phase", f"the planner works in planning; the demand is in {d['phase']}")
+        if agent == "security-agent" and d["phase"] == "interview" and card_id is None:
+            return  # v0.1: read-only risk look before the track is fixed
+        if agent in CARD_AGENT_COLUMNS:
+            if d["phase"] not in WORK_PHASES:
+                raise Refused("wrong_phase", f"{agent} works only on task cards during execution; the demand is in "
+                                             f"phase {d['phase']} (a gate may still need the operator's approval)")
+            if not card_id:
+                raise Refused("card_missing", f"{agent} needs --card <card_id>")
+            card = self._card(card_id)
+            if card["demand_id"] != demand_id:
+                raise Refused("invalid", "card belongs to another demand")
+            if card["column_name"] not in CARD_AGENT_COLUMNS[agent]:
+                raise Refused("wrong_column", f"card {card_id} is in {card['column_name']}; {agent} works on "
+                                              f"cards in {list(CARD_AGENT_COLUMNS[agent])}")
+
+    def gate_status(self, demand_id) -> dict:
+        """What the database says about each gate (agents must not claim more than this)."""
+        out = {}
+        for gate, kind in self.flow.gate_documents.items():
+            doc = self.latest_document(demand_id, kind)
+            dec = self._one("SELECT verdict, doc_version FROM decisions WHERE demand_id=? AND gate=? "
+                            "ORDER BY created_at DESC LIMIT 1", (demand_id, gate))
+            if doc is None and dec is None:
+                continue
+            approved = bool(dec and doc and dec["verdict"] in APPROVED and dec["doc_version"] == doc["version"])
+            out[gate] = {"document_version": doc["version"] if doc else None,
+                         "decision": dict(dec) if dec else None, "approved": approved}
+        return out
 
     # ---- deletion ---------------------------------------------------------------------------
     def delete(self, scope: dict, actor, order_message_id) -> int:

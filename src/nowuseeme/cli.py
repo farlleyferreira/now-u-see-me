@@ -53,6 +53,7 @@ def _parser() -> argparse.ArgumentParser:
     sp.add_argument("--task", required=True)
     sp.add_argument("--card")
     sp.add_argument("--cwd")
+    sp.add_argument("--consult", action="store_true", help="a read-only consultation (any agent, any phase)")
     sp.add_argument("--json", action="store_true")
     return p
 
@@ -77,6 +78,23 @@ def main(argv=None) -> int:
     except Exception as exc:  # readable error, no stack trace
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
+
+
+def _host_bound(payload) -> bool:
+    """Read-only: is this operator session already working on a demand?"""
+    import sqlite3
+    db = paths.db_path()
+    if not db.exists() or not payload.get("session_id"):
+        return False
+    try:
+        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=5)
+        try:
+            return con.execute("SELECT 1 FROM sessions WHERE session_id=? AND agent='host'",
+                               (payload["session_id"],)).fetchone() is not None
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return True  # unsure: take the full path
 
 
 def _run(args) -> int:
@@ -110,6 +128,18 @@ def _run(args) -> int:
                     f.write(json.dumps(slim, ensure_ascii=False) + "\n")
             except OSError:
                 pass
+        if hook.agent_of(payload) is None and payload.get("profile") is not None and not _host_bound(payload):
+            # the operator's own session, not working on a demand: decide without opening (or writing) the database
+            if payload.get("hook_event_name") == "pre_tool_call":
+                res = hook.decide_tool(payload.get("tool_name"), payload.get("tool_input") or {}, payload.get("cwd"),
+                                       "operator")
+                if res:
+                    print(json.dumps(res))
+                    return 0
+                if not str(payload.get("tool_name") or "").startswith(hook.AGENT_TOOLS_PREFIXES):
+                    return 0
+            else:
+                return 0
         try:
             svc = open_service()
         except Exception:  # noqa: BLE001 - database unavailable: still enforce policy
@@ -187,7 +217,7 @@ def _run(args) -> int:
         from .adapters import hermes
         svc = open_service()
         last = svc.store.conn.execute("SELECT coalesce(max(id), 0) FROM messages").fetchone()[0]
-        res = hermes.run_agent(svc, args.demand, args.agent, args.task, args.card, args.cwd)
+        res = hermes.run_agent(svc, args.demand, args.agent, args.task, args.card, args.cwd, consult=args.consult)
         posted = [dict(r) for r in svc.store.conn.execute(
             "SELECT id, author, kind, text FROM messages WHERE id>? AND demand_id=? AND author!='operator' ORDER BY id",
             (last, args.demand))]

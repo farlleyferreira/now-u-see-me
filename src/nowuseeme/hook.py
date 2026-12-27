@@ -331,6 +331,20 @@ def handle(payload: dict, service, git_branch=current_branch) -> dict | None:
         except Exception as exc:  # noqa: BLE001 - fail closed
             decision = {"action": _BLOCK, "message": f"Now U See Me: policy check failed ({type(exc).__name__})."}
 
+    # 2b) work happens only during execution: block commits/merges by agents before that
+    if event == "pre_tool_call" and (decision is None or decision["action"] != _BLOCK) and demand and \
+            (tool or "") in ("terminal", "execute_code", "process", "shell") and isinstance(args, dict):
+        try:
+            text = "\n".join(str(args.get(k, "")) for k in ("command", "code", "cmd"))
+            subs = {s for s, _a, _t, _al in _git_invocations(text)}
+            if subs & {"commit", "merge", "cherry-pick", "am", "rebase", "revert"}:
+                row = service.store.conn.execute("SELECT phase FROM demands WHERE id=?", (demand,)).fetchone()
+                if row and row[0] not in ("execution", "validation"):
+                    decision = {"action": _BLOCK, "message": f"Now U See Me: no commits before execution; the demand "
+                                                             f"is in phase {row[0]} (a gate may need the operator)."}
+        except Exception:  # noqa: BLE001
+            pass
+
     # 3) journaling, best effort
     try:
         short = ({k: mask(str(v))[:300] for k, v in args.items()} if isinstance(args, dict)

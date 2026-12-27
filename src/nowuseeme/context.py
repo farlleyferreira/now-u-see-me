@@ -16,6 +16,34 @@ HONESTY_RULES = (
 PROJECT_DOC_CHARS = 4000
 
 
+NEXT_STEP = {
+    ("lean", "interview"): "product-agent: interview; nusm_set_track; save kind=summary; nusm_advance_phase "
+                           "(-> summary_review); ask the operator to approve the summary.",
+    ("full", "interview"): "product-agent: interview; nusm_set_track; save prd and prd_agent; nusm_advance_phase "
+                           "(-> prd_review); ask the operator to approve the PRD.",
+    ("any", "summary_review"): "Waiting for the operator's decision on the summary. Once approved: product-agent "
+                               "advances to execution, creates task cards with criteria, mentions @developer-agent.",
+    ("any", "prd_review"): "Waiting for the operator's decision on the PRD. Once approved: product-agent advances to "
+                           "assessment and mentions @architect-agent.",
+    ("any", "assessment"): "architect-agent: assess the demand, advance to trd_draft.",
+    ("any", "trd_draft"): "architect-agent: save trd and trd_agent; advance to trd_review; ask the operator.",
+    ("any", "trd_review"): "Waiting for the operator's decision on the TRD. Once approved: architect-agent advances "
+                           "to planning and mentions @planner-agent.",
+    ("any", "planning"): "planner-agent: create epics/tasks/subtasks with criteria; advance to plan_review; mention "
+                         "@architect-agent.",
+    ("any", "plan_review"): "architect-agent: review the plan; advance to execution; mention @developer-agent.",
+    ("any", "execution"): "Cards flow dev -> security -> qa -> validation -> done with evidence at each step. When "
+                          "every task is done, advance the phase.",
+    ("any", "validation"): "architect-agent and product-agent validate; then advance to ready_for_merge.",
+    ("any", "ready_for_merge"): "manager-agent: verify claims and publish the cycle report.",
+}
+
+
+def next_step(track: str | None, phase: str) -> str:
+    kind = "lean" if track == "lean" else "full"
+    return NEXT_STEP.get((kind, phase)) or NEXT_STEP.get(("any", phase)) or ""
+
+
 def build(store: Store, demand_id: str, agent: str, card_id: str | None = None, profile_text: str = "",
           recent_limit: int = 20) -> dict:
     c = store.conn
@@ -30,6 +58,19 @@ def build(store: Store, demand_id: str, agent: str, card_id: str | None = None, 
                              "excerpt": row["content"][:PROJECT_DOC_CHARS]}
     d = c.execute("SELECT title, phase, track, branch FROM demands WHERE id=?", (demand_id,)).fetchone()
     project["demand"] = dict(d) if d else {}
+    if d:
+        project["next_step"] = next_step(d["track"], d["phase"])
+        gates = {}
+        for gate in ("summary", "prd", "trd"):
+            doc = c.execute("SELECT max(version) FROM documents WHERE demand_id=? AND kind=?", (demand_id, gate)).fetchone()[0]
+            dec = c.execute("SELECT verdict, doc_version FROM decisions WHERE demand_id=? AND gate=? "
+                            "ORDER BY created_at DESC LIMIT 1", (demand_id, gate)).fetchone()
+            if doc or dec:
+                ok = bool(dec and doc and dec["verdict"] in ("approved", "approved_with_condition")
+                          and dec["doc_version"] == doc)
+                gates[gate] = ("APPROVED by the operator" if ok else
+                               f"NOT approved (document v{doc or '-'}, decision: {dec['verdict'] if dec else 'none'})")
+        project["gates"] = gates or "no gate documents yet"
     packet["project"] = project
 
     task: dict = {}

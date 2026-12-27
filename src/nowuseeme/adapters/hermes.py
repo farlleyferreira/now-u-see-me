@@ -268,10 +268,13 @@ def build_prompt(svc, demand_id: str, agent: str, task: str, card_id: str | None
 
 
 def run_agent(svc, demand_id: str, agent: str, task: str, card_id: str | None = None, cwd: str | None = None,
-              runner=subprocess.run, timeout: int = 1800) -> dict:
+              runner=subprocess.run, timeout: int = 1800, consult: bool = False) -> dict:
     if agent not in profiles.AGENTS:
         raise ValueError(f"unknown agent {agent}")
-    svc._demand(demand_id)
+    svc.check_turn(demand_id, agent, card_id, consult=consult)  # raises Refused (exit 3) before any session starts
+    if consult:
+        task = ("CONSULTATION (read-only): answer with nusm_post(kind='consult'). Do not change files, cards, "
+                "documents or scope.\n" + task)
     if cwd is None:
         row = svc.store.conn.execute("SELECT p.root FROM demands d JOIN projects p ON p.id=d.project_id WHERE d.id=?",
                                      (demand_id,)).fetchone()
