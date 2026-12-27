@@ -20,7 +20,8 @@ class ContextTest(TempHome):
         self.svc.decide(self.did, "summary", "approved_with_condition", "operator", mid, condition="keep old endpoint")
         self.svc.advance_phase(self.did, "product-agent")
         self.card = self.svc.create_card(self.did, "task", "Endpoint", assignee="developer-agent",
-                                         complexity="low", impact="low", risk="low")
+                                         complexity="low", impact="low", risk="low",
+                                         justification="changes login endpoint in app.py")
         self.svc.add_criterion(self.did, "prd", "401 on bad password", card_id=self.card)
         self.svc.post(self.did, "planner-agent", "@developer-agent please start the endpoint")
         self.svc.post(self.did, "planner-agent", "@qa-agent prepare tests")
@@ -54,6 +55,30 @@ class ContextTest(TempHome):
         p = context.build(self.store, self.did, "developer-agent", self.card)
         self.assertNotIn("very long diff", context.render(p))
         self.assertEqual(p["refs"][0]["kind"], "commit")
+
+    def test_project_cards_listed_without_card_id_and_task_flag(self):
+        epic = self.svc.create_card(self.did, "epic", "Auth")
+        eval_card = self.svc.create_card(self.did, "task", "Evaluate auth", parent_id=epic, assignee="scout-agent",
+                                         complexity="low", impact="low", risk="low", justification="reads app.py",
+                                         is_evaluation=True)
+        p = context.build(self.store, self.did, "manager-agent")
+        cards = {c["id"]: c for c in p["project"]["cards"]}
+        self.assertEqual(set(cards), {self.card, epic, eval_card})
+        expected = {"id", "title", "level", "column_name", "assignee", "complexity", "impact", "risk",
+                    "justification", "is_evaluation", "parent_id"}
+        for card in cards.values():
+            self.assertEqual(set(card), expected)
+        self.assertIs(cards[eval_card]["is_evaluation"], True)
+        self.assertEqual(cards[eval_card]["parent_id"], epic)
+        self.assertIsNone(cards[self.card]["parent_id"])
+        self.assertIs(cards[self.card]["is_evaluation"], False)
+        self.assertEqual((cards[self.card]["title"], cards[self.card]["assignee"],
+                          cards[self.card]["justification"]),
+                         ("Endpoint", "developer-agent", "changes login endpoint in app.py"))
+        p_eval = context.build(self.store, self.did, "developer-agent", eval_card)
+        self.assertIs(p_eval["task"]["card"]["is_evaluation"], True)
+        p_plain = context.build(self.store, self.did, "developer-agent", self.card)
+        self.assertIs(p_plain["task"]["card"]["is_evaluation"], False)
 
 
 if __name__ == "__main__":

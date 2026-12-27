@@ -5,7 +5,7 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
-from nowuseeme.profiles import render, caveman_block, AGENTS
+from nowuseeme.profiles import render, caveman_block, AGENTS, protocol
 
 
 class TestCavemanBlock(unittest.TestCase):
@@ -69,6 +69,29 @@ class TestRenderContainsCaveman(unittest.TestCase):
         # Find positions
         idx_block = soul.find(block[:80])
         self.assertGreater(idx_block, 100, "caveman block must not be at the very start")
+
+
+class TestLifecycleInstructions(unittest.TestCase):
+    def test_scout_scoring_evidence_before_and_after_implementation(self):
+        soul = render("scout-agent")
+        self.assertIn("git ls-files", soul)
+        self.assertIn("git diff --name-only <base>...HEAD", soul)
+        self.assertNotIn("Run `git diff --name-only`", soul)
+
+    def test_manager_and_planner_souls_match_lifecycle(self):
+        manager = render("manager-agent")
+        self.assertIn("project.cards", manager)
+        self.assertIn("is_evaluation", manager)
+        planner = render("planner-agent")
+        self.assertIn("is_evaluation=true", planner)
+        self.assertIn("planned → done", planner)
+
+    def test_protocol_documents_task_and_evaluation_lifecycle(self):
+        text = protocol()
+        self.assertIn("is_evaluation=true", text)
+        self.assertIn("planned → done", text)
+        self.assertIn("evaluation_required", text)
+        self.assertIn("project.cards", text)
 
 
 if __name__ == "__main__":

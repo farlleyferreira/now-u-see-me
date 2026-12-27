@@ -276,17 +276,29 @@ class Service:
                     risk=None, risk_dimension=None, justification=None, priority=0, is_evaluation: bool = False) -> str:
         self._demand(demand_id)
         self._choice("level", level, LEVELS)
+        if justification is not None and not isinstance(justification, str):
+            raise Refused("invalid", "justification must be a string")
         for name, v in (("complexity", complexity), ("impact", impact), ("risk", risk)):
             self._choice(name, v, SCORES)
+        if not isinstance(is_evaluation, bool):
+            raise Refused("invalid", "is_evaluation must be a boolean")
+        if is_evaluation and (level != "task" or assignee != "scout-agent"):
+            raise Refused("invalid", "evaluation cards must be tasks assigned to scout-agent")
+        if level == "task" and assignee == "scout-agent" and not is_evaluation:
+            raise Refused("evaluation_required", "tasks assigned to scout-agent must set is_evaluation=true")
         if impact == "high" and not (justification or "").strip():
             raise Refused("justification_required",
                           "impact=high requires a non-empty justification listing affected files")
         if level == "subtask" and any(v is not None for v in (complexity, impact, risk)):
             raise Refused("subtask_no_score", "subtasks have no complexity/impact/risk of their own")
-        if not isinstance(is_evaluation, bool):
-            raise Refused("invalid", "is_evaluation must be a boolean")
-        if is_evaluation and (level != "task" or assignee != "scout-agent"):
-            raise Refused("invalid", "evaluation cards must be tasks assigned to scout-agent")
+        if level == "task":
+            missing = [name for name, v in (("complexity", complexity), ("impact", impact), ("risk", risk))
+                       if v is None]
+            if missing:
+                raise Refused("scores_required", f"a task requires complexity, impact and risk; missing {missing}")
+            if not (justification or "").strip():
+                raise Refused("justification_required",
+                              "a task requires a non-empty justification listing affected files")
         if assignee is not None and assignee not in self.flow.agents:
             raise Refused("invalid", f"unknown assignee {assignee!r}")
         if parent_id is not None:
@@ -316,10 +328,23 @@ class Service:
         if card["level"] == "epic":
             raise Refused("epic_not_movable", "epics close through their tasks")
         d = self._demand(card["demand_id"])
+        frm = card["column_name"]
+        if card["is_evaluation"]:
+            if d["status"] != "open":
+                raise Refused("closed", f"demand is {d['status']}")
+            if (frm, to_column) != ("planned", "done"):
+                raise Refused("illegal_move", "evaluation cards move only planned -> done (by scout-agent)")
+            if actor != "scout-agent":
+                raise Refused("wrong_role", f"{actor} cannot complete an evaluation card; only scout-agent may")
+            ops = [{"op": "update", "table": "cards", "set": {"column_name": to_column}, "where": {"id": card_id}},
+                   self._ins("transitions", {"demand_id": card["demand_id"], "card_id": card_id, "from_state": frm,
+                                             "to_state": to_column, "actor": actor,
+                                             "reason": mask(reason) if reason else None, "created_at": now()})]
+            self._commit("transition", ops)
+            return
         if d["phase"] != "execution":
             raise Refused("wrong_phase", "cards move only during execution")
         cols = self.flow.card_columns
-        frm = card["column_name"]
         if to_column not in cols:
             raise Refused("illegal_move", f"unknown column {to_column}")
         backward = (frm, to_column) in self.flow.card_backward

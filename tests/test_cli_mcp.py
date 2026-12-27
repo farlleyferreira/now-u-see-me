@@ -89,7 +89,8 @@ class McpTest(TempHome):
     def test_create_card_evaluation_assignment(self):
         pid = self.svc.register_project("demo", str(self.home))
         did = self.svc.open_demand(pid, "Change", "operator")
-        args = dict(demand_id=did, level="task", title="Evaluate the UI", complexity="low", impact="low", risk="low")
+        args = dict(demand_id=did, level="task", title="Evaluate the UI", complexity="low", impact="low", risk="low",
+                    justification="evaluates the UI in app.py")
         for owner in ({}, {"assignee": "developer-agent"}):
             with self.subTest(owner=owner):
                 _, raw = self.tool("nusm_create_card", **args, is_evaluation=True, **owner)
@@ -101,6 +102,20 @@ class McpTest(TempHome):
             self.assertIsNotNone(result, raw)
             row = self.svc.store.conn.execute("SELECT * FROM cards WHERE id=?", (result["card_id"],)).fetchone()
             self.assertEqual((row["is_evaluation"], row["assignee"]), (bool(flag), owner))
+
+    def test_create_card_non_string_justification_refused(self):
+        pid = self.svc.register_project("demo", str(self.home))
+        did = self.svc.open_demand(pid, "Change", "operator")
+        for justification in (123, ["foo.py"], 0, False):
+            with self.subTest(justification=justification):
+                out, raw = self.tool("nusm_create_card", demand_id=did, level="task", title="Bad",
+                                     complexity="low", impact="medium", risk="low", justification=justification)
+                self.assertIsNone(out)
+                self.assertTrue(raw.get("isError"), raw)
+                text = raw["content"][0]["text"]
+                self.assertIn("REFUSED(invalid)", text)
+                self.assertIn("justification must be a string", text)
+        self.assertEqual(self.svc.store.conn.execute("SELECT count(*) FROM cards").fetchone()[0], 0)
 
     def test_mcp_refusal_is_error(self):
         out, raw = self.tool("nusm_advance_phase", demand_id="nope", actor="x")
@@ -128,7 +143,7 @@ class McpTest(TempHome):
         self.tool("nusm_decide", demand_id=did, gate="summary", verdict="approved", actor="operator", message_id=mid)
         self.tool("nusm_advance_phase", demand_id=did, actor="product-agent")
         card = self.tool("nusm_create_card", demand_id=did, level="task", title="Label", complexity="low",
-                         impact="low", risk="low")[0]["card_id"]
+                         impact="low", risk="low", justification="changes label in index.html")[0]["card_id"]
         crit = self.tool("nusm_add_criterion", demand_id=did, source="prd", text="Label reads Sign in",
                          card_id=card)[0]["criterion_id"]
         self.tool("nusm_move_card", card_id=card, to_column="dev", actor="developer-agent")

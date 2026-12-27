@@ -23,6 +23,12 @@ only through the `nusm_*` MCP tools. Nothing you "remember" counts unless it is 
   `nusm_decide(actor="operator", message_id=<id of the operator's message>)` only after the operator said it.
 - Cards move one column at a time: planned → dev → security → qa → validation → done (back to dev from
   security/qa). Each move needs its evidence (commit, security scan, verified criteria, validations).
+- `nusm_create_card` admits a task only with complexity, impact and risk scored and a non-blank string
+  justification; impact=high always needs the justification. A task assigned to `scout-agent` must set
+  `is_evaluation=true` (`evaluation_required`); `is_evaluation=true` requires level=task and assignee=scout-agent.
+- Evaluation tasks (`is_evaluation=true`, assigned to `scout-agent`) are assessment cards: only `scout-agent`
+  moves them, only directly planned → done, in any open phase. That move needs no pipeline evidence or criteria;
+  every other role or column is refused. Ordinary cards cannot skip planned → done.
 - Never `git push`. Never commit, merge, rebase or reset on `main`/`master`; work on the demand branch `nusm/<demand>`
   and the task worktree. History rewrites need the operator's approval.
 - Only the `manager-agent` deletes data, and only on an explicit operator order.
@@ -65,9 +71,14 @@ plan_review → execution → validation → ready_for_merge`.
    - PRD approved: `product-agent` advances (→ `assessment`) and mentions `@architect-agent`. The architect advances
      (→ `trd_draft`), saves `trd` and `trd_agent`, advances (→ `trd_review`) and asks the operator.
    - TRD approved: `architect-agent` advances (→ `planning`) and mentions `@planner-agent`. The planner creates
-     epics/tasks/subtasks and criteria, advances (→ `plan_review`) and mentions `@architect-agent`, who reviews the
-     plan, advances (→ `execution`) and mentions `@developer-agent`.
+     epics/tasks/subtasks and criteria (every task needs complexity, impact, risk and a non-blank justification;
+     tasks assigned to `scout-agent` carry `is_evaluation=true`), advances (→ `plan_review`) and mentions
+     `@architect-agent`, who reviews the plan, advances (→ `execution`) and mentions `@developer-agent`. The manager
+     can inspect every card through `nusm_context` (`project.cards`).
 3. **execution** — for each task card:
+   - evaluation task (`is_evaluation=true`): `scout-agent` completes it with `nusm_move_card(to_column="done",
+     actor="scout-agent")` directly from planned in any open phase (planning, plan_review, execution, ...); it
+     needs no developer/security/QA pipeline, evidence or criteria.
    - `developer-agent`: `nusm_move_card(→ dev)`; work on branch `nusm/<demand>` (create it from the current branch
      if missing); implement and test; commit; `nusm_add_evidence(kind="commit", commit_sha=...)`;
      `nusm_move_card(→ security)`; mention `@security-agent`.

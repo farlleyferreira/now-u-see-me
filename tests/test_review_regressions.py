@@ -108,7 +108,8 @@ class RolesTest(Base):
         self.lean_at_summary()
         self.approve_summary()
         self.svc.advance_phase(self.did, "product-agent")
-        self.task = self.svc.create_card(self.did, "task", "x", complexity="low", impact="low", risk="low")
+        self.task = self.svc.create_card(self.did, "task", "x", complexity="low", impact="low", risk="low",
+                                         justification="changes test files")
         self.crit = self.svc.add_criterion(self.did, "prd", "c", card_id=self.task)
 
     def to_qa(self):

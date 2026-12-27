@@ -42,13 +42,18 @@ TOOLS = {
                          verdict={"type": "string", "enum": ["approved", "rejected", "approved_with_condition"]})),
     "nusm_advance_phase": ("Advance the demand to its next phase. Refused while a gate is pending or tasks are open.",
                            _obj(["demand_id", "actor"], demand_id=S, actor=S)),
-    "nusm_create_card": ("Create an epic, task or subtask. Tasks carry complexity/impact/risk; subtasks do not.",
+    "nusm_create_card": ("Create an epic, task or subtask. Tasks require complexity/impact/risk and a non-blank "
+                         "justification (high impact always needs one); subtasks have no score. Tasks assigned to "
+                         "scout-agent must set is_evaluation=true, and is_evaluation requires level=task with "
+                         "assignee=scout-agent.",
                          _obj(["demand_id", "level", "title"], demand_id=S, title=S, parent_id=S, assignee=S,
                               complexity=S, impact=S, risk=S, risk_dimension=S, justification=S,
-                              is_evaluation={"type": "boolean", "description": "Evaluation task; requires scout-agent as assignee."},
+                              is_evaluation={"type": "boolean", "description": "Evaluation task; requires assignee "
+                                                                            "scout-agent, and scout-agent tasks must set it."},
                               level={"type": "string", "enum": ["epic", "task", "subtask"]})),
     "nusm_move_card": ("Move a card one column: planned→dev→security→qa→validation→done, or back to dev from "
-                       "security/qa. Evidence rules are enforced.",
+                       "security/qa. Evidence rules are enforced. Evaluation cards (is_evaluation) move only "
+                       "planned→done, only by scout-agent, in any open phase.",
                        _obj(["card_id", "to_column", "actor"], card_id=S, to_column=S, actor=S, reason=S)),
     "nusm_add_criterion": ("Add an acceptance criterion traced to the PRD or TRD.",
                            _obj(["demand_id", "source", "text"], demand_id=S, text=S, card_id=S,
@@ -65,7 +70,8 @@ TOOLS = {
                                                   agent=S, claim=S, kind=S, ref=S)),
     "nusm_verify_claims": ("Verify registered claims mechanically against the repository.",
                            _obj(["demand_id"], demand_id=S)),
-    "nusm_context": ("Get the context packet for an agent (and optionally a card).",
+    "nusm_context": ("Get the context packet for an agent (and optionally a card). Project cards are always listed "
+                     "under project.cards (including is_evaluation) so the manager can inspect the whole plan.",
                      _obj(["demand_id", "agent"], demand_id=S, agent=S, card_id=S)),
     "nusm_export_documents": ("Export human documents into the project (docs/now-u-see-me/<demand>/) and import edits.",
                               _obj(["demand_id"], demand_id=S)),

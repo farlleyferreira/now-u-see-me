@@ -27,7 +27,8 @@ class ReportTest(TempHome):
         self.assertIn("Methodology & limitations", md)
 
     def _task_through(self, title, bounce):
-        t = self.svc.create_card(self.did, "task", title, complexity="low", impact="low", risk="low")
+        t = self.svc.create_card(self.did, "task", title, complexity="low", impact="low", risk="low",
+                                 justification="changes test files")
         crit = self.svc.add_criterion(self.did, "prd", "c", card_id=t)
         self.svc.move_card(t, "dev", "developer-agent")
         self.svc.add_evidence(self.did, "commit", "d", card_id=t, commit_sha="a", author="developer-agent")

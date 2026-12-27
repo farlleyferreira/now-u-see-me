@@ -35,23 +35,147 @@ class ServiceBase(TempHome):
         self.approve("summary")
         self.svc.advance_phase(self.did, actor="product-agent")  # -> execution
 
+    def to_standard_planning(self):
+        self.svc.set_track(self.did, "standard", actor="product-agent", reason="full", risk_flags=set())
+        self.svc.advance_phase(self.did, actor="product-agent")  # interview -> prd_review
+        self.approve("prd")
+        self.svc.advance_phase(self.did, actor="product-agent")  # prd_review -> assessment
+        self.svc.advance_phase(self.did, actor="product-agent")  # assessment -> trd_draft
+        self.svc.advance_phase(self.did, actor="product-agent")  # trd_draft -> trd_review
+        self.approve("trd")
+        self.svc.advance_phase(self.did, actor="product-agent")  # trd_review -> planning
+
+    def to_standard_execution(self):
+        self.to_standard_planning()
+        self.svc.advance_phase(self.did, actor="architect-agent")  # planning -> plan_review
+        self.svc.advance_phase(self.did, actor="architect-agent")  # plan_review -> execution
+
 
 class CardImpactTest(ServiceBase):
     def test_high_impact_requires_nonblank_justification(self):
         for justification in (None, "", " \t "):
             with self.subTest(justification=justification):
                 with self.assertRaises(Refused) as cm:
-                    self.svc.create_card(self.did, "task", "Change login", impact="high", justification=justification)
+                    self.svc.create_card(self.did, "task", "Change login", complexity="low", impact="high",
+                                         risk="low", justification=justification)
                 self.assertEqual(cm.exception.code, "justification_required")
 
     def test_high_impact_with_justification_returns_card_id(self):
-        cid = self.svc.create_card(self.did, "task", "Change login", impact="high",
-                                   justification="changes foo.py and bar.py")
+        cid = self.svc.create_card(self.did, "task", "Change login", complexity="low", impact="high",
+                                   risk="low", justification="changes foo.py and bar.py")
         self.assertTrue(cid)
 
-    def test_medium_impact_without_justification_returns_card_id(self):
-        cid = self.svc.create_card(self.did, "task", "Change login", impact="medium")
+    def test_medium_impact_with_justification_returns_card_id(self):
+        cid = self.svc.create_card(self.did, "task", "Change login", complexity="low", impact="medium",
+                                   risk="low", justification="changes foo.py")
         self.assertTrue(cid)
+
+    def test_task_missing_any_score_is_refused(self):
+        base = {"complexity": "low", "impact": "low", "risk": "low", "justification": "changes foo.py"}
+        for missing in ("complexity", "impact", "risk"):
+            kwargs = {k: v for k, v in base.items() if k != missing}
+            with self.subTest(missing=missing):
+                with self.assertRaises(Refused) as cm:
+                    self.svc.create_card(self.did, "task", "Change login", **kwargs)
+                self.assertEqual(cm.exception.code, "scores_required")
+
+    def test_task_requires_nonblank_justification(self):
+        for justification in (None, "", " \t "):
+            with self.subTest(justification=justification):
+                with self.assertRaises(Refused) as cm:
+                    self.svc.create_card(self.did, "task", "Change login", complexity="low", impact="medium",
+                                         risk="low", justification=justification)
+                self.assertEqual(cm.exception.code, "justification_required")
+
+    def test_non_string_justification_is_refused(self):
+        for justification in (123, ["foo.py"], 0, False):
+            with self.subTest(justification=justification):
+                with self.assertRaises(Refused) as cm:
+                    self.svc.create_card(self.did, "task", "Change login", complexity="low", impact="medium",
+                                         risk="low", justification=justification)
+                self.assertEqual((cm.exception.code, cm.exception.reason),
+                                 ("invalid", "justification must be a string"))
+
+
+class EvaluationCardTest(ServiceBase):
+    def setUp(self):
+        super().setUp()
+        self.to_standard_planning()
+
+    def col(self, card):
+        return self.store.conn.execute("SELECT column_name FROM cards WHERE id=?", (card,)).fetchone()[0]
+
+    def eval_card(self, title="Evaluate the UI"):
+        return self.svc.create_card(self.did, "task", title, assignee="scout-agent", complexity="low",
+                                    impact="low", risk="low", justification="evaluates foo.py", is_evaluation=True)
+
+    def test_scout_assigned_task_requires_evaluation_flag(self):
+        for flag in ({}, {"is_evaluation": False}):
+            with self.subTest(flag=flag):
+                with self.assertRaises(Refused) as cm:
+                    self.svc.create_card(self.did, "task", "Evaluate", assignee="scout-agent", complexity="low",
+                                         impact="low", risk="low", justification="evaluates foo.py", **flag)
+                self.assertEqual(cm.exception.code, "evaluation_required")
+
+    def test_evaluation_flag_requires_task_and_scout_assignee(self):
+        cases = [
+            {"assignee": "developer-agent"},
+            {"assignee": None},
+            {"level": "epic", "assignee": "scout-agent", "complexity": "low", "impact": "low", "risk": "low"},
+            {"level": "subtask", "assignee": "scout-agent"},
+        ]
+        for case in cases:
+            kwargs = {"level": "task", "title": "Evaluate", "assignee": "scout-agent", "complexity": "low",
+                      "impact": "low", "risk": "low", "justification": "evaluates foo.py", "is_evaluation": True}
+            kwargs.update(case)
+            if kwargs["level"] == "subtask":
+                for key in ("complexity", "impact", "risk"):
+                    kwargs.pop(key)
+            with self.subTest(case=case):
+                with self.assertRaises(Refused) as cm:
+                    self.svc.create_card(self.did, **kwargs)
+                self.assertEqual(cm.exception.code, "invalid")
+
+    def test_scout_completes_evaluation_in_any_open_phase(self):
+        planning = self.eval_card("Evaluate planning")
+        review = self.eval_card("Evaluate plan review")
+        execution = self.eval_card("Evaluate execution")
+        self.svc.move_card(planning, "done", actor="scout-agent")
+        self.assertEqual(self.col(planning), "done")
+        self.svc.advance_phase(self.did, actor="architect-agent")  # planning -> plan_review
+        self.svc.move_card(review, "done", actor="scout-agent")
+        self.assertEqual(self.col(review), "done")
+        self.svc.advance_phase(self.did, actor="architect-agent")  # plan_review -> execution
+        self.svc.move_card(execution, "done", actor="scout-agent")
+        self.assertEqual(self.col(execution), "done")
+
+    def test_only_scout_completes_evaluation_and_only_planned_to_done(self):
+        card = self.eval_card()
+        for actor in ("developer-agent", "security-agent", "qa-agent", "product-agent", "architect-agent",
+                      "manager-agent"):
+            with self.subTest(actor=actor):
+                with self.assertRaises(Refused) as cm:
+                    self.svc.move_card(card, "done", actor=actor)
+                self.assertEqual(cm.exception.code, "wrong_role")
+        for to_column in ("dev", "security", "qa", "validation"):
+            with self.subTest(to_column=to_column):
+                with self.assertRaises(Refused) as cm:
+                    self.svc.move_card(card, to_column, actor="scout-agent")
+                self.assertEqual(cm.exception.code, "illegal_move")
+        self.assertEqual(self.col(card), "planned")
+        self.svc.move_card(card, "done", actor="scout-agent")
+        self.assertEqual(self.col(card), "done")
+
+    def test_normal_card_cannot_skip_planned_to_done(self):
+        self.svc.advance_phase(self.did, actor="architect-agent")  # planning -> plan_review
+        self.svc.advance_phase(self.did, actor="architect-agent")  # plan_review -> execution
+        task = self.svc.create_card(self.did, "task", "Implement", assignee="developer-agent", complexity="low",
+                                    impact="low", risk="low", justification="changes foo.py")
+        for actor in ("product-agent", "manager-agent", "developer-agent", "scout-agent"):
+            with self.subTest(actor=actor):
+                with self.assertRaises(Refused) as cm:
+                    self.svc.move_card(task, "done", actor=actor)
+                self.assertEqual(cm.exception.code, "illegal_move")
 
 
 class GateTest(ServiceBase):

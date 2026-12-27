@@ -32,7 +32,7 @@ class TurnGuardTest(TempHome):
         self.svc.decide(self.did, "summary", "approved", "operator", mid)
         self.svc.advance_phase(self.did, "product-agent")
         return self.svc.create_card(self.did, "task", "do it", assignee="developer-agent", complexity="low",
-                                    impact="low", risk="low")
+                                    impact="low", risk="low", justification="changes test files")
 
     def test_developer_refused_before_execution(self):
         for agent in ("developer-agent", "qa-agent"):

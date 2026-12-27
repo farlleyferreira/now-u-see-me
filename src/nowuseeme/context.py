@@ -71,14 +71,23 @@ def build(store: Store, demand_id: str, agent: str, card_id: str | None = None, 
                 gates[gate] = ("APPROVED by the operator" if ok else
                                f"NOT approved (document v{doc or '-'}, decision: {dec['verdict'] if dec else 'none'})")
         project["gates"] = gates or "no gate documents yet"
+    project["cards"] = [
+        {**{k: r[k] for k in ("id", "title", "level", "column_name", "assignee", "complexity", "impact", "risk",
+                              "justification", "parent_id")},
+         "is_evaluation": bool(r["is_evaluation"])}
+        for r in c.execute("SELECT id, title, level, column_name, assignee, complexity, impact, risk, justification, "
+                           "is_evaluation, parent_id FROM cards WHERE demand_id=? ORDER BY created_at, id",
+                           (demand_id,)).fetchall()
+    ]
     packet["project"] = project
 
     task: dict = {}
     if card_id:
         card = c.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
         if card:
-            task["card"] = {k: card[k] for k in ("id", "level", "title", "column_name", "assignee", "complexity",
-                                                 "impact", "risk", "risk_dimension", "justification")}
+            task["card"] = {**{k: card[k] for k in ("id", "level", "title", "column_name", "assignee", "complexity",
+                                                    "impact", "risk", "risk_dimension", "justification")},
+                            "is_evaluation": bool(card["is_evaluation"])}
             if card["parent_id"]:
                 parent = c.execute("SELECT title FROM cards WHERE id=?", (card["parent_id"],)).fetchone()
                 task["parent_title"] = parent[0] if parent else None

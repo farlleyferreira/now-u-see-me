@@ -3,6 +3,13 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
+## v0.x — Task 3 revisão corrigida (2026-12-27)
+- `nusm_create_card`: task exige `complexity`, `impact`, `risk` e `justification` string não vazia; `impact=high` mantém `justification_required`; `justification` não-string → `invalid`; task atribuída a `scout-agent` sem `is_evaluation=true` → `evaluation_required`; `is_evaluation=true` exige `level=task` e `assignee=scout-agent`.
+- `nusm_move_card`: card de avaliação só move `planned → done`, só pelo `scout-agent`, em qualquer fase aberta (sem pipeline dev/security/qa, evidência ou critério); outras roles/colunas recusadas; card comum não pula `planned → done`.
+- Contexto inclui `project.cards` (mesmo sem `card_id`) com `id, title, level, column_name, assignee, complexity, impact, risk, justification, is_evaluation, parent_id`; `task.card` inclui `is_evaluation`. SOULs de manager/scout/planner e `_protocol.md` atualizados; scout cita `git ls-files` antes e `git diff --name-only <base>...HEAD` depois da implementação.
+- TDD RED focado: 16 testes em 0,491 s, FAILED (failures=28, errors=5). GREEN focado: 16 testes em 0,507 s, OK. Módulos afetados: 125 testes em 5,644 s, OK. Suíte completa: `~/.local/bin/uv run python -m unittest discover -s tests -t .` → 204 testes em 11,214 s, OK (exit 0). ResourceWarnings de HTTPError não falham.
+- Perfis live: `SOUL.md` dos 9 `nusm-*` regerado via `profiles.render` fora do repo (não commitado); planner/scout/manager verificados.
+
 ## v0.x — Task 3 concluída (2026-12-27)
 - `nusm_create_card` aceita `is_evaluation`: quando verdadeiro, exige uma task atribuída a `scout-agent`. Tasks comuns continuam aceitando outros responsáveis ou nenhum. A migração para o schema v3 preserva os responsáveis e marca os cards antigos como não avaliativos.
 - Verificação no worktree: 3 testes focados passaram (schema MCP, atribuição, migração); `~/.local/bin/uv run python -m unittest discover -s tests -t .`: 191 testes em 11,040 s, OK. Sem alterações em perfis instalados ou dados reais nesta etapa.

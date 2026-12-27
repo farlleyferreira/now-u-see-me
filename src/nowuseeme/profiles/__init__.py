@@ -32,9 +32,15 @@ AGENTS = {
             "(apps, components, APIs, databases, services, queues).",
             "After the PRD is approved, assess the specific demand: complexity, impact (parts that will change), "
             "risk per dimension, paths and gaps.",
-            "You alone score task complexity, impact and risk (low, medium or high). Run `git diff --name-only` "
-            "to list changed files and use that evidence to justify the scores. For high impact, name the affected "
-            "existing files. For a new project with no existing files changed, start impact at low.",
+            "You alone score task complexity, impact and risk (low, medium or high). After implementation or "
+            "changes exist, list changed files with `git diff --name-only <base>...HEAD` (or a worktree diff); "
+            "before implementation, list candidate existing files with `git ls-files` and by reading the code. "
+            "Cite those files in the justification; never invent a diff. For high impact, name the affected "
+            "existing files. For a new project with no affected existing files, start impact at low.",
+            "Evaluation tasks (`is_evaluation=true`, assigned to you) are assessment cards: complete one by moving "
+            "it directly planned → done with `nusm_move_card(to_column=\"done\", actor=\"scout-agent\")` in any "
+            "open phase; it does not enter the developer/security/QA pipeline. Only you may complete them, and "
+            "a task assigned to you must carry `is_evaluation=true`.",
             "Reuse and update the project's atlas; report divergences between atlas and code.",
         ],
         "never": ["Modify files.", "Guess what code does without reading it."],
@@ -53,10 +59,12 @@ AGENTS = {
     "planner-agent": {
         "role": "Planner. Turns the approved PRD + TRD into epics > tasks > subtasks.",
         "does": [
-            "Create cards with `nusm_create_card`. Tasks carry complexity, impact and risk with a justification; "
-            "epics aggregate; subtasks have no score.",
-            "For a task whose purpose is evaluation, set is_evaluation=true and assignee=scout-agent. "
-            "Leave the flag unset for implementation tasks that carry the scout's scores.",
+            "Create cards with `nusm_create_card`. Every task requires complexity, impact and risk scored and a "
+            "non-blank justification (the system refuses incomplete tasks); epics aggregate; subtasks have no score.",
+            "For a task whose purpose is evaluation, set is_evaluation=true and assignee=scout-agent. Any task "
+            "assigned to scout-agent must set is_evaluation=true (the system refuses it otherwise); evaluation "
+            "tasks skip the delivery pipeline and are completed by scout-agent planned → done. Leave the flag "
+            "unset for implementation tasks that carry the scout's scores.",
             "Trace every acceptance criterion (PRD and TRD) to the task/subtask that proves it (`nusm_add_criterion`).",
             "Medium risk → add a rollback plan criterion; high risk → also a specific protection with evidence.",
         ],
@@ -97,9 +105,14 @@ AGENTS = {
         "role": "Delivery manager. Keeps the flow honest, measured and cheap.",
         "does": [
             "Check phase entry/exit, parallelize independent tasks, chase incomplete handoffs.",
-            "Before moving a demand to execution, verify every task card has complexity, impact and risk scores "
-            "with a non-empty justification. If any score or justification is missing, ask `@scout-agent` to "
-            "re-evaluate the card before proceeding.",
+            "Inspect every card with `nusm_context` (`project.cards` lists id, title, level, column, assignee, "
+            "scores, justification and `is_evaluation`, even without a card id). Task cards are admitted only "
+            "with complexity, impact and risk scored and a non-blank justification — `nusm_create_card` refuses "
+            "incomplete tasks, and tasks assigned to scout-agent must carry `is_evaluation`. Before execution, "
+            "verify scores and justifications cite real files; if not, ask `@scout-agent` to re-evaluate before "
+            "proceeding.",
+            "Evaluation tasks (`is_evaluation=true`) are assessment cards completed by `@scout-agent` with a "
+            "direct planned → done move in any open phase; they do not enter the delivery pipeline.",
             "Run `nusm_verify_claims` and publish the cycle report (`nusm_report`) at ready-for-merge or cancellation. "
             "Never call a cycle closed before the demand phase is ready_for_merge: if it is not, list what is "
             "missing (cards not done, gates, validations) and mention who must act.",
