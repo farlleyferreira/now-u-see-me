@@ -3,6 +3,16 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
+## Estado atual (2026-12-27) — v0.x concluída e validada
+
+Branch `nusm/v0.x` mergeado em `main` (fast-forward, 14 commits). Branch e worktree removidos. 255 testes OK.
+Kit reinstalado. Teste de validação ponta a ponta executado (demanda `dem_67eb5cfaaa97`, lsm-ga-demo, lean).
+Confirmação visual: `run-agent` **não abriu janela de console** (fix Task 9 ativo).
+
+**Próximo passo:** planejar v1.0 — parity-matrix completa, doctor verde nas 3 plataformas, publicação GitHub/PyPI.
+
+---
+
 ## v0.x — Task 10 concluída (2026-12-27)
 - **`CHEAP_ROLES` verificado**: `adapters/hermes.py` já aplicava `CHEAP_ROLES={scout-agent, planner-agent, data-agent}`, `CHEAP={'anthropic': 'claude-haiku-4-5'}` e `STRONG={'anthropic': 'claude-sonnet-4-6'}` via `model_for()` e `-m` em `run_agent()`. Lockado com testes: `model_for` para os 9 papéis × `anthropic`/`openai-codex`/`nous`; comando do runner fake para scout/planner (`-m claude-haiku-4-5`), developer (`-m claude-sonnet-4-6`) e fallback `openai-codex` sem `-m`.
 - **Orçamento de chamadas nos SOULs**: `LEAN_CALLS` (9 papéis, tupla baixa/média/alta) e `lean_budget_block(agent)` em `profiles/__init__.py`, renderizado em todo SOUL antes do bloco caveman: product (8,12,16), scout (5,8,12), architect (8,12,16), planner (5,8,12), developer (12,20,30), security (6,10,14), qa (8,12,18), manager (5,8,12), data (5,8,12). Testes em `tests/test_profiles.py` (tabela completa, low<medium<high, texto/números em cada render, posição antes do caveman).
