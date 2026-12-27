@@ -24,3 +24,10 @@ Origem: teste de saída da v0.1 com 5 sites (2026-12-26).
    antes da execução.
 8. **"Não inventar" não foi cumprido** — a regra existe nos perfis, mas classificações sem definição passaram sem
    pergunta. Levar para o código o que puder ser conferido (como já feito com aprovações e evidências).
+9. **Desenvolvimento muito lento** — o bakery-landing (2 arquivos estáticos) levou 15 min. Medido no banco:
+   ~9,3 min são tempo de modelo (85 chamadas: product 23, qa 33, developer 15, security 9, manager 5) e ~5,7 min
+   são sobrecarga (abrir uma sessão Hermes nova por agente, turnos do host, um processo Python por evento de hook).
+   Causas prováveis: tudo em sequência e passando pelo host; QA com 33 chamadas para uma página estática; Sonnet em
+   todos os papéis; todo contexto relido a cada sessão. A investigar: execução direta agente→agente sem voltar ao
+   host, paralelizar tasks independentes, modelo barato onde couber, limite de chamadas por papel proporcional à
+   complexidade, hook em processo persistente.
