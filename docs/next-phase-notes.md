@@ -40,3 +40,9 @@ Origem: teste de saída da v0.1 com 5 sites (2026-12-26).
 12. **Épicos não fecham** — no todo-app os 3 épicos ficaram em `planned` com todas as tasks prontas.
 13. **Quedas simuladas não testadas** — o critério da v0.1 inclui "zero perda de estado em quedas simuladas";
     o teste dos 5 sites não simulou quedas.
+14. **IMPERATIVO — agentes em modo caveman** — forçar todos os agentes a usar o caveman (skill `caveman` já
+    instalada no Hermes: `~/AppData/Local/hermes/skills/caveman`; plugin `caveman@caveman` no Claude Code) para
+    reduzir tokens. A definir na discussão: aplicar à comunicação entre agentes, handoffs, documentos para agentes e
+    raciocínio; manter fora do caveman o que é para humanos (mensagens ao operador, PRD/TRD/resumo humanos, board,
+    relatório), que segue claro e na língua do sistema; respeitar as exceções de clareza da própria skill (avisos de
+    segurança, ações irreversíveis). Medir a redução real de tokens contra o teste dos 5 sites.
