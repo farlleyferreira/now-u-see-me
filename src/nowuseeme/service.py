@@ -253,6 +253,17 @@ class Service:
         gate = self.flow.gate_for(d["phase"])
         if gate and not self._gate_open(demand_id, gate):
             raise Refused("gate_pending", f"the {gate} gate needs the operator's approval of the latest version")
+        # BUG-C fix: when leaving interview, the entry document for the next phase must already exist
+        # (parity #39: PRD/TRD/summary always exist; track only controls depth, not existence)
+        nxt = self.flow.next_phase(d["track"], d["phase"])
+        if nxt is None:
+            raise Refused("wrong_order", "already at the last phase")
+        if d["phase"] == "interview":
+            required_doc = self.flow.gate_for(nxt)
+            if required_doc:
+                if not self.latest_document(demand_id, required_doc):
+                    raise Refused("document_missing",
+                                  f"save the {required_doc} document before advancing to {nxt}")
         if d["phase"] == "execution":
             tasks = self.store.conn.execute("SELECT column_name FROM cards WHERE demand_id=? AND level='task'",
                                             (demand_id,)).fetchall()

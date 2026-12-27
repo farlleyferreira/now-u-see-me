@@ -135,6 +135,7 @@ class McpTest(TempHome):
         pid = self.tool("nusm_register_project", name="demo", root=str(self.home))[0]["project_id"]
         did = self.tool("nusm_open_demand", project_id=pid, title="Fix button label")[0]["demand_id"]
         self.tool("nusm_set_track", demand_id=did, track="lean", actor="product-agent", reason="text only")
+        self.tool("nusm_save_document", demand_id=did, kind="summary", content="# Summary", author="product-agent")
         self.tool("nusm_advance_phase", demand_id=did, actor="product-agent")
         self.tool("nusm_save_document", demand_id=did, kind="summary", content="# Summary", author="product-agent")
         _, forged = self.tool("nusm_decide", demand_id=did, gate="summary", verdict="approved", actor="product-agent")

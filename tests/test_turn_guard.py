@@ -26,6 +26,7 @@ class TurnGuardTest(TempHome):
 
     def to_execution(self):
         self.svc.set_track(self.did, "lean", "product-agent", "x", set())
+        self.svc.save_document(self.did, "summary", "# s", "product-agent")
         self.svc.advance_phase(self.did, "product-agent")
         self.svc.save_document(self.did, "summary", "# s", "product-agent")
         mid = self.svc.record_operator_message("aprovo", "s", self.did)
@@ -68,6 +69,7 @@ class TurnGuardTest(TempHome):
 
     def test_packet_shows_gate_truth(self):
         self.svc.set_track(self.did, "lean", "product-agent", "x", set())
+        self.svc.save_document(self.did, "summary", "# s", "product-agent")
         self.svc.advance_phase(self.did, "product-agent")
         self.svc.save_document(self.did, "summary", "# s", "product-agent")
         self.svc.record_operator_message("Yes, that's all. Nothing else changes.", "s", self.did)
@@ -158,6 +160,7 @@ class ProxyModeTest(TempHome):
         svc = Service(store, flow.load(), proxy_mode=True)
         did = svc.open_demand(svc.register_project("p", str(self.home)), "t", "operator")
         svc.set_track(did, "lean", "product-agent", "x", set())
+        svc.save_document(did, "summary", "# s", "product-agent")
         svc.advance_phase(did, "product-agent")
         svc.save_document(did, "summary", "# s", "product-agent")
         mid = svc.record_operator_message("aprovo", "s", did)

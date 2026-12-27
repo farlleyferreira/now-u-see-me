@@ -51,6 +51,7 @@ class ReportTest(TempHome):
 
     def test_fpy_pooled_and_proxy_count(self):
         self.svc.set_track(self.did, "lean", "product-agent", "small", set())
+        self.svc.save_document(self.did, "summary", "s", "product-agent")
         self.svc.advance_phase(self.did, "product-agent")
         self.svc.save_document(self.did, "summary", "s", "product-agent")
         self.svc.decide(self.did, "summary", "approved", "assistant-proxy")

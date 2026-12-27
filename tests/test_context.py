@@ -14,6 +14,7 @@ class ContextTest(TempHome):
         pid = self.svc.register_project("demo", str(self.home))
         self.did = self.svc.open_demand(pid, "Login", "operator")
         self.svc.set_track(self.did, "lean", "product-agent", "small", set())
+        self.svc.save_document(self.did, "summary", "# Summary\nlogin by e-mail", "product-agent")
         self.svc.advance_phase(self.did, "product-agent")
         self.svc.save_document(self.did, "summary", "# Summary\nlogin by e-mail", "product-agent")
         mid = self.svc.record_operator_message("ok, keep old endpoint", "s", self.did)

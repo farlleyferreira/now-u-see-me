@@ -13,6 +13,7 @@ def _lean_demand(svc, root):
     pid = svc.register_project("demo", str(root))
     did = svc.open_demand(pid, "Fix button label", "product-agent")
     svc.set_track(did, "lean", "product-agent", "small text change", set())
+    svc.save_document(did, "summary", "# Summary\nSign in.", "product-agent")
     svc.advance_phase(did, "product-agent")
     svc.save_document(did, "summary", "# Summary\nSign in.", "product-agent")
     mid = svc.record_operator_message("sim, aprovado", "s1", did)

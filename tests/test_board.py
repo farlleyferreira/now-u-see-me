@@ -49,11 +49,12 @@ class BoardTest(TempHome):
 
     def to_summary_gate(self):
         self.svc.set_track(self.did, "lean", "product-agent", "copy change", set())
-        self.svc.advance_phase(self.did, "product-agent")
         self.svc.save_document(self.did, "summary", "# Summary\nRename Login to Sign in.", "product-agent")
+        self.svc.advance_phase(self.did, "product-agent")
 
     def to_prd_gate(self):
         self.svc.set_track(self.did, "standard", "product-agent", "new feature", set())
+        self.svc.save_document(self.did, "prd", "# PRD\nNew feature.", "product-agent")
         self.svc.advance_phase(self.did, "product-agent")  # interview -> prd_review
 
     def to_trd_gate(self):
@@ -112,7 +113,11 @@ class BoardTest(TempHome):
         self.assertEqual(self.req("/api/move", {"card": "x", "to": "done"})[0], 404)
 
     def test_gate_with_only_agent_mirror_flags_human_missing_and_hides_mirror(self):
-        self.to_prd_gate()
+        # Jump to prd_review via SQL to test edge case where only agent mirror exists
+        # (advance_phase now requires human doc first; this tests board behavior in a manually broken state)
+        self.svc.set_track(self.did, "standard", "product-agent", "new feature", set())
+        self.store.conn.execute("UPDATE demands SET phase='prd_review' WHERE id=?", (self.did,))
+        self.store.conn.commit()
         self.svc.save_document(self.did, "prd_agent", "AGENT MIRROR PRD ONLY CONTENT", "product-agent")
         code, d = self.req(f"/api/demand/{self.did}")
         self.assertEqual(code, 200)
@@ -126,7 +131,6 @@ class BoardTest(TempHome):
 
     def test_gate_prefers_latest_human_prd_over_newer_agent_mirror(self):
         self.to_prd_gate()
-        self.svc.save_document(self.did, "prd", "HUMAN PRD VERSION ONE", "product-agent")
         self.svc.save_document(self.did, "prd", "HUMAN PRD VERSION TWO", "product-agent")
         self.svc.save_document(self.did, "prd_agent", "AGENT MIRROR VERSION ONE", "product-agent")
         self.svc.save_document(self.did, "prd_agent", "AGENT MIRROR VERSION TWO", "product-agent")
@@ -138,6 +142,7 @@ class BoardTest(TempHome):
         gate = d["gate"]
         self.assertFalse(gate["human_missing"])
         self.assertFalse(gate["only_mirror"])
+        # version 2 is the latest human prd (version 1 saved in to_prd_gate, version 2 saved above)
         self.assertEqual(gate["document"]["version"], 2)
         self.assertEqual(gate["document"]["content"], "HUMAN PRD VERSION TWO")
         self.assertNotIn("AGENT MIRROR", json.dumps(gate, ensure_ascii=False))
@@ -171,7 +176,10 @@ class BoardTest(TempHome):
         self.assertNotIn("AGENT TRD MIRROR ONLY", json.dumps(gate, ensure_ascii=False))
 
     def test_decide_refuses_document_missing_when_only_mirror_exists_and_records_no_message(self):
-        self.to_prd_gate()
+        # Jump to prd_review via SQL to test edge case where only agent mirror exists
+        self.svc.set_track(self.did, "standard", "product-agent", "new feature", set())
+        self.store.conn.execute("UPDATE demands SET phase='prd_review' WHERE id=?", (self.did,))
+        self.store.conn.commit()
         self.svc.save_document(self.did, "prd_agent", "AGENT MIRROR ONLY", "product-agent")
         code, res = self.req("/api/decide", {"demand_id": self.did, "gate": "prd", "verdict": "approved"})
         self.assertEqual((code, res.get("code")), (409, "document_missing"))
@@ -333,10 +341,11 @@ class BoardTest(TempHome):
         self.assertIn("demanda não encontrada", body["error"])
         self.assertNotIn("no demand", body["error"])
 
-        # Advance to summary_review without writing the summary document: precondition must fail
-        # before record_operator_message, leaving no orphan board message.
+        # Advance to summary_review without writing the summary document via SQL
+        # (advance_phase now blocks this; test verifies board refusal for a manually broken state)
         self.svc.set_track(self.did, "lean", "product-agent", "copy change", set())
-        self.svc.advance_phase(self.did, "product-agent")
+        self.store.conn.execute("UPDATE demands SET phase='summary_review' WHERE id=?", (self.did,))
+        self.store.conn.commit()
         code, body = self.req("/api/decide", {"demand_id": self.did, "gate": "summary",
                                               "verdict": "approved"})
         self.assertEqual(code, 409)

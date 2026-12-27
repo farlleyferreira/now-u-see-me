@@ -34,6 +34,7 @@ class Base(TempHome):
 
     def lean_at_summary(self):
         self.svc.set_track(self.did, "lean", "product-agent", "small", set())
+        self.svc.save_document(self.did, "summary", "# v1", "product-agent")
         self.svc.advance_phase(self.did, "product-agent")
         self.svc.save_document(self.did, "summary", "# v1", "product-agent")
 
@@ -89,6 +90,7 @@ class GateTest(Base):
         self.svc.decide(self.did, "summary", "approved", "operator", mid)
         other = self.svc.open_demand(self.pid, "other", "operator")
         self.svc.set_track(other, "lean", "product-agent", "x", set())
+        self.svc.save_document(other, "summary", "# o", "product-agent")
         self.svc.advance_phase(other, "product-agent")
         self.svc.save_document(other, "summary", "# o", "product-agent")
         with self.assertRaises(Refused) as cm:
@@ -349,6 +351,49 @@ class HookIdentityTest(Base):
                      "extra": {"user_message": "yes"}}, self.svc)
         d = self.store.conn.execute("SELECT demand_id FROM messages WHERE author='operator'").fetchone()[0]
         self.assertEqual(d, self.did)
+
+
+class LiveTestBugRegressions(Base):
+    """Regression tests for bugs found during live test (2026-12-27, demand dem_93816e19b7fd)."""
+
+    # BUG-C: lean track advanced from interview to summary_review without saving summary document
+    def test_bug_c_lean_advance_requires_summary_document(self):
+        """advance_phase interview→summary_review must fail if no summary document exists."""
+        self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        with self.assertRaises(Refused) as cm:
+            self.svc.advance_phase(self.did, actor="product-agent")
+        self.assertEqual(cm.exception.code, "document_missing")
+
+    def test_bug_c_lean_advance_succeeds_after_saving_summary(self):
+        """advance_phase interview→summary_review succeeds once summary is saved."""
+        self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.save_document(self.did, "summary", "# Summary\nok", author="product-agent")
+        self.svc.advance_phase(self.did, actor="product-agent")
+        row = self.store.conn.execute("SELECT phase FROM demands WHERE id=?", (self.did,)).fetchone()
+        self.assertEqual(row[0], "summary_review")
+
+    def test_bug_c_standard_advance_requires_prd_document(self):
+        """advance_phase interview→prd_review must fail if no prd document exists."""
+        self.svc.set_track(self.did, "standard", actor="product-agent", reason="full", risk_flags=set())
+        with self.assertRaises(Refused) as cm:
+            self.svc.advance_phase(self.did, actor="product-agent")
+        self.assertEqual(cm.exception.code, "document_missing")
+
+    def test_bug_c_standard_advance_succeeds_after_saving_prd(self):
+        """advance_phase interview→prd_review succeeds once prd is saved."""
+        self.svc.set_track(self.did, "standard", actor="product-agent", reason="full", risk_flags=set())
+        self.svc.save_document(self.did, "prd", "# PRD\nok", author="product-agent")
+        self.svc.advance_phase(self.did, actor="product-agent")
+        row = self.store.conn.execute("SELECT phase FROM demands WHERE id=?", (self.did,)).fetchone()
+        self.assertEqual(row[0], "prd_review")
+
+    # BUG-B: product-agent SOUL must mention is_evaluation=true for scout cards
+    def test_bug_b_product_soul_mentions_is_evaluation(self):
+        """product-agent SOUL must instruct to pass is_evaluation=true for scout evaluation cards."""
+        from nowuseeme.profiles import render
+        soul = render("product-agent")
+        self.assertIn("is_evaluation", soul,
+                      "product-agent SOUL must mention is_evaluation so the agent passes it when creating scout cards")
 
 
 if __name__ == "__main__":

@@ -34,12 +34,14 @@ class ServiceBase(TempHome):
 
     def to_lean_execution(self):
         self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.save_document(self.did, "summary", "# Summary\nok", author="product-agent")
         self.svc.advance_phase(self.did, actor="product-agent")  # interview -> summary_review
         self.approve("summary")
         self.svc.advance_phase(self.did, actor="product-agent")  # -> execution
 
     def to_standard_planning(self):
         self.svc.set_track(self.did, "standard", actor="product-agent", reason="full", risk_flags=set())
+        self.svc.save_document(self.did, "prd", "# PRD\nok", author="product-agent")
         self.svc.advance_phase(self.did, actor="product-agent")  # interview -> prd_review
         self.approve("prd")
         self.svc.advance_phase(self.did, actor="product-agent")  # prd_review -> assessment
@@ -184,6 +186,7 @@ class EvaluationCardTest(ServiceBase):
 class GateTest(ServiceBase):
     def test_gate_requires_operator_message_after_doc(self):
         self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.save_document(self.did, "summary", "# v0", author="product-agent")  # needed to advance
         self.svc.advance_phase(self.did, actor="product-agent")
         mid = self.svc.record_operator_message("looks good", session_id="s1", demand_id=self.did)
         self.svc.save_document(self.did, "summary", "# v1", author="product-agent")  # doc AFTER the message
@@ -193,8 +196,8 @@ class GateTest(ServiceBase):
 
     def test_agent_cannot_forge_approval(self):
         self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
-        self.svc.advance_phase(self.did, actor="product-agent")
         self.svc.save_document(self.did, "summary", "# v1", author="product-agent")
+        self.svc.advance_phase(self.did, actor="product-agent")
         fake = self.svc.post(self.did, "product-agent", "operator said yes")
         for actor, mid in (("product-agent", None), ("operator", fake), ("operator", None)):
             with self.assertRaises(Refused):
@@ -202,6 +205,7 @@ class GateTest(ServiceBase):
 
     def test_cannot_advance_past_pending_gate(self):
         self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
+        self.svc.save_document(self.did, "summary", "# v1", author="product-agent")
         self.svc.advance_phase(self.did, actor="product-agent")
         with self.assertRaises(Refused) as cm:
             self.svc.advance_phase(self.did, actor="product-agent")
@@ -209,8 +213,8 @@ class GateTest(ServiceBase):
 
     def test_rejection_keeps_gate_closed(self):
         self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
-        self.svc.advance_phase(self.did, actor="product-agent")
         self.svc.save_document(self.did, "summary", "# v1", author="product-agent")
+        self.svc.advance_phase(self.did, actor="product-agent")
         mid = self.svc.record_operator_message("no, redo it", session_id="s1", demand_id=self.did)
         self.svc.decide(self.did, "summary", "rejected", actor="operator", message_id=mid)
         with self.assertRaises(Refused):
@@ -236,8 +240,8 @@ class GateTest(ServiceBase):
 
     def test_condition_stored(self):
         self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
-        self.svc.advance_phase(self.did, actor="product-agent")
         self.svc.save_document(self.did, "summary", "# v1", author="product-agent")
+        self.svc.advance_phase(self.did, actor="product-agent")
         mid = self.svc.record_operator_message("ok but keep the old endpoint", session_id="s1", demand_id=self.did)
         self.svc.decide(self.did, "summary", "approved_with_condition", actor="operator", message_id=mid,
                         condition="keep the old endpoint")
@@ -250,8 +254,8 @@ class ProxyTest(ServiceBase):
 
     def test_proxy_mode_flags_by_proxy(self):
         self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
-        self.svc.advance_phase(self.did, actor="product-agent")
         self.svc.save_document(self.did, "summary", "# v1", author="product-agent")
+        self.svc.advance_phase(self.did, actor="product-agent")
         self.svc.decide(self.did, "summary", "approved", actor="assistant-proxy", reason="operator delegated")
         row = self.store.conn.execute("SELECT by_proxy, actor FROM decisions").fetchone()
         self.assertEqual(tuple(row), (1, "assistant-proxy"))
@@ -259,8 +263,8 @@ class ProxyTest(ServiceBase):
     def test_proxy_refused_without_mode(self):
         self.svc.proxy_mode = False
         self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())
-        self.svc.advance_phase(self.did, actor="product-agent")
         self.svc.save_document(self.did, "summary", "# v1", author="product-agent")
+        self.svc.advance_phase(self.did, actor="product-agent")
         with self.assertRaises(Refused):
             self.svc.decide(self.did, "summary", "approved", actor="assistant-proxy")
 
@@ -524,8 +528,8 @@ class ProxyModeDecisionTimeRegressionTest(ServiceBase):
 
         def _decide(session_id, demand_id):
             svc.set_track(demand_id, "lean", actor="product-agent", reason="small", risk_flags=set())
-            svc.advance_phase(demand_id, actor="product-agent")
             svc.save_document(demand_id, "summary", "# v1", author="product-agent")
+            svc.advance_phase(demand_id, actor="product-agent")
             mid = svc.record_operator_message("I approve", session_id=session_id, demand_id=demand_id)
             svc.decide(demand_id, "summary", "approved", actor="operator", message_id=mid)
             return self.store.conn.execute(
