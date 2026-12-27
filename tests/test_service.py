@@ -36,6 +36,24 @@ class ServiceBase(TempHome):
         self.svc.advance_phase(self.did, actor="product-agent")  # -> execution
 
 
+class CardImpactTest(ServiceBase):
+    def test_high_impact_requires_nonblank_justification(self):
+        for justification in (None, "", " \t "):
+            with self.subTest(justification=justification):
+                with self.assertRaises(Refused) as cm:
+                    self.svc.create_card(self.did, "task", "Change login", impact="high", justification=justification)
+                self.assertEqual(cm.exception.code, "justification_required")
+
+    def test_high_impact_with_justification_returns_card_id(self):
+        cid = self.svc.create_card(self.did, "task", "Change login", impact="high",
+                                   justification="changes foo.py and bar.py")
+        self.assertTrue(cid)
+
+    def test_medium_impact_without_justification_returns_card_id(self):
+        cid = self.svc.create_card(self.did, "task", "Change login", impact="medium")
+        self.assertTrue(cid)
+
+
 class GateTest(ServiceBase):
     def test_gate_requires_operator_message_after_doc(self):
         self.svc.set_track(self.did, "lean", actor="product-agent", reason="small", risk_flags=set())

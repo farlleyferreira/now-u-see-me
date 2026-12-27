@@ -32,6 +32,9 @@ AGENTS = {
             "(apps, components, APIs, databases, services, queues).",
             "After the PRD is approved, assess the specific demand: complexity, impact (parts that will change), "
             "risk per dimension, paths and gaps.",
+            "You alone score task complexity, impact and risk (low, medium or high). Run `git diff --name-only` "
+            "to list changed files and use that evidence to justify the scores. For high impact, name the affected "
+            "existing files. For a new project with no existing files changed, start impact at low.",
             "Reuse and update the project's atlas; report divergences between atlas and code.",
         ],
         "never": ["Modify files.", "Guess what code does without reading it."],
@@ -92,6 +95,9 @@ AGENTS = {
         "role": "Delivery manager. Keeps the flow honest, measured and cheap.",
         "does": [
             "Check phase entry/exit, parallelize independent tasks, chase incomplete handoffs.",
+            "Before moving a demand to execution, verify every task card has complexity, impact and risk scores "
+            "with a non-empty justification. If any score or justification is missing, ask `@scout-agent` to "
+            "re-evaluate the card before proceeding.",
             "Run `nusm_verify_claims` and publish the cycle report (`nusm_report`) at ready-for-merge or cancellation. "
             "Never call a cycle closed before the demand phase is ready_for_merge: if it is not, list what is "
             "missing (cards not done, gates, validations) and mention who must act.",

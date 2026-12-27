@@ -278,6 +278,9 @@ class Service:
         self._choice("level", level, LEVELS)
         for name, v in (("complexity", complexity), ("impact", impact), ("risk", risk)):
             self._choice(name, v, SCORES)
+        if impact == "high" and not (justification or "").strip():
+            raise Refused("justification_required",
+                          "impact=high requires a non-empty justification listing affected files")
         if level == "subtask" and any(v is not None for v in (complexity, impact, risk)):
             raise Refused("subtask_no_score", "subtasks have no complexity/impact/risk of their own")
         if assignee is not None and assignee not in self.flow.agents:
