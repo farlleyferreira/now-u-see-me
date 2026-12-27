@@ -380,6 +380,8 @@ class Service:
                self._ins("transitions", {"demand_id": card["demand_id"], "card_id": card_id, "from_state": frm,
                                          "to_state": to_column, "actor": actor,
                                          "reason": mask(reason) if reason else None, "created_at": now()})]
+        if to_column == "done":
+            ops.extend(self._epic_close_ops(card, card_id))
         self._commit("transition", ops)
         if backward:
             for (crit_id,) in self.store.conn.execute("SELECT id FROM criteria WHERE card_id=? AND status='verified'",
@@ -387,6 +389,27 @@ class Service:
                 self._commit("criterion", [{"op": "update", "table": "criteria",
                                             "set": {"status": "open", "evidence_id": None, "updated_at": now()},
                                             "where": {"id": crit_id}}])
+
+    def _epic_close_ops(self, card, card_id) -> list:
+        """Extra ops (same journal entry) that close the parent epic once all its direct task children are done."""
+        if not card["parent_id"]:
+            return []
+        epic = self._one("SELECT * FROM cards WHERE id=?", (card["parent_id"],))
+        if epic is None or epic["level"] != "epic" or epic["column_name"] == "done":
+            return []
+        children = self.store.conn.execute(
+            "SELECT id, column_name FROM cards WHERE parent_id=? AND level='task'", (epic["id"],)).fetchall()
+        if not children:
+            return []
+        # The card moving to done counts as done even though the row is updated in this same commit.
+        if any(ch["id"] != card_id and ch["column_name"] != "done" for ch in children):
+            return []
+        return [
+            {"op": "update", "table": "cards", "set": {"column_name": "done"}, "where": {"id": epic["id"]}},
+            self._ins("transitions", {"demand_id": card["demand_id"], "card_id": epic["id"],
+                                      "from_state": epic["column_name"], "to_state": "done",
+                                      "actor": "manager-agent", "reason": None, "created_at": now()}),
+        ]
 
     def add_criterion(self, demand_id, source, text, card_id=None) -> str:
         self._demand(demand_id)

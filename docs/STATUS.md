@@ -3,6 +3,11 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
+## v0.x — Task 5 concluída (2026-12-27)
+- `nusm_move_card` (via `service.move_card`): ao mover um card para `done`, se ele tem épico pai (`level='epic'`), verifica as tasks filhas diretas (`level='task'`) do épico; quando todas estão `done` e há pelo menos uma task filha, o épico vai para `done` no mesmo commit de journal (`kind="transition"`), com linha em `transitions` de `planned → done` e `actor="manager-agent"`. Sem pai, pai não-épico, épico já em `done` ou sem tasks filhas: nada muda. Movimento manual de épico continua recusado com `epic_not_movable`; atalho de card de avaliação (`planned → done` pelo `scout-agent`) e demais transições inalterados.
+- Ops do fechamento do épico entram na mesma entrada do journal da transição da task; replay da mesma chave é pulado por `applied.key` (teste lê a entrada gravada via spy em `journal.record`, reaplica com `apply()` e confirma `skipped=True` sem transição duplicada).
+- TDD RED focado (`EpicAutoCloseTest`): 6 testes em 0,582 s, FAILED (failures=4; 2 guardas já passavam). GREEN focado (`EpicAutoCloseTest` + `CardTest` + `EvaluationCardTest` + `test_review_regressions`): 57 testes em 2,921 s, OK. Suíte completa: `~/.local/bin/uv run python -m unittest discover -s tests -t .` → 214 testes em 11,788 s, OK (exit 0).
+
 ## v0.x — Task 4 concluída (2026-12-27)
 - `nusm_set_criterion(status="verified")`: evidência é validada após os guardas existentes de existência/mesma demanda/mesmo card; `source="trd"` só aceita `test_result` e `source="prd"` aceita `test_result` ou `product_validation`; qualquer outro kind é recusado com `evidence_kind_required`. Ator continua restrito a `qa-agent`; `failed`/`open` inalterados.
 - TDD RED focado: 4 testes novos em 0,255 s, FAILED (failures=2, errors=1); GREEN focado (novos + `CardTest` + `test_review_regressions`): 50 testes em 2,283 s, OK. Suíte completa: `~/.local/bin/uv run python -m unittest discover -s tests -t .` → 208 testes em 11,554 s, OK (exit 0).

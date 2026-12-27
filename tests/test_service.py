@@ -1,7 +1,10 @@
+import json
 import os
 import unittest
+from unittest import mock
 
-from nowuseeme import flow, paths
+from nowuseeme import flow, journal, paths
+from nowuseeme.apply import apply
 from nowuseeme.service import Refused, Service
 from nowuseeme.store import Store
 from tests.support import TempHome
@@ -398,6 +401,118 @@ class CriterionEvidenceKindTest(ServiceBase):
         with self.assertRaises(Refused) as cm:
             self.svc.set_criterion(self.prd_crit, "verified", ev, actor="qa-agent")
         self.assertEqual(cm.exception.code, "evidence_kind_required")
+
+
+class EpicAutoCloseTest(ServiceBase):
+    def setUp(self):
+        super().setUp()
+        self.to_lean_execution()
+        self.epic = self.svc.create_card(self.did, "epic", "Auth")
+
+    def col(self, card):
+        return self.store.conn.execute("SELECT column_name FROM cards WHERE id=?", (card,)).fetchone()[0]
+
+    def epic_transitions(self):
+        return [tuple(r) for r in self.store.conn.execute(
+            "SELECT from_state, to_state, actor FROM transitions WHERE card_id=? ORDER BY id", (self.epic,))]
+
+    def make_task(self, title, parent: "str | None" = "__epic__"):
+        parent_id = self.epic if parent == "__epic__" else parent
+        return self.svc.create_card(self.did, "task", title, parent_id=parent_id, assignee="developer-agent",
+                                    complexity="low", impact="low", risk="low", justification="changes auth.py")
+
+    def drive_to_validation(self, card):
+        crit = self.svc.add_criterion(self.did, "prd", f"works: {card}", card_id=card)
+        self.svc.move_card(card, "dev", actor="developer-agent")
+        self.svc.add_evidence(self.did, "commit", "diff", card_id=card, commit_sha="abc1234",
+                              author="developer-agent")
+        self.svc.move_card(card, "security", actor="developer-agent")
+        self.svc.add_evidence(self.did, "security_scan", "ok", card_id=card, author="security-agent")
+        self.svc.move_card(card, "qa", actor="security-agent")
+        ev = self.svc.add_evidence(self.did, "test_result", "passed", card_id=card, author="qa-agent")
+        self.svc.set_criterion(crit, "verified", ev, actor="qa-agent")
+        self.svc.move_card(card, "validation", actor="qa-agent")
+        self.svc.add_evidence(self.did, "product_validation", "ok", card_id=card, author="product-agent")
+
+    def drive_to_done(self, card):
+        self.drive_to_validation(card)
+        self.svc.move_card(card, "done", actor="product-agent")
+
+    def test_epic_stays_planned_after_first_task_and_closes_after_second(self):
+        t1 = self.make_task("Task 1")
+        t2 = self.make_task("Task 2")
+        self.drive_to_done(t1)
+        self.assertEqual(self.col(t1), "done")
+        self.assertEqual(self.col(self.epic), "planned")
+        self.assertEqual(self.epic_transitions(), [])
+        self.drive_to_done(t2)
+        self.assertEqual(self.col(t2), "done")
+        self.assertEqual(self.col(self.epic), "done")
+
+    def test_epic_closes_with_manager_agent_transition(self):
+        t1 = self.make_task("Task 1")
+        t2 = self.make_task("Task 2")
+        self.drive_to_done(t1)
+        self.drive_to_done(t2)
+        self.assertEqual(self.epic_transitions(), [("planned", "done", "manager-agent")])
+
+    def test_task_without_parent_does_not_break_or_close_epic(self):
+        task = self.make_task("Orphan", parent=None)
+        self.drive_to_done(task)
+        self.assertEqual(self.col(task), "done")
+        self.assertEqual(self.col(self.epic), "planned")
+        self.assertEqual(self.epic_transitions(), [])
+
+    def test_epic_without_child_tasks_stays_planned(self):
+        sub = self.svc.create_card(self.did, "subtask", "loose subtask", parent_id=self.epic)
+        self.drive_to_done(sub)
+        self.assertEqual(self.col(sub), "done")
+        self.assertEqual(self.col(self.epic), "planned")
+        self.assertEqual(self.epic_transitions(), [])
+
+    def test_manual_epic_move_still_refused(self):
+        t1 = self.make_task("Task 1")
+        with self.assertRaises(Refused) as cm:
+            self.svc.move_card(self.epic, "done", actor="manager-agent")
+        self.assertEqual(cm.exception.code, "epic_not_movable")
+        self.assertEqual(self.col(self.epic), "planned")
+        self.drive_to_done(t1)
+        self.assertEqual(self.col(self.epic), "done")
+        with self.assertRaises(Refused) as cm:
+            self.svc.move_card(self.epic, "dev", actor="manager-agent")
+        self.assertEqual(cm.exception.code, "epic_not_movable")
+
+    def test_epic_close_is_one_replay_safe_journal_commit(self):
+        orphan = self.make_task("Orphan", parent=None)
+        task = self.make_task("Task 2")
+        self.drive_to_validation(orphan)
+        self.drive_to_validation(task)
+        captured = []
+        real_record = journal.record
+
+        def spy(kind, ops, **kw):
+            p = real_record(kind, ops, **kw)
+            captured.append((kind, ops, json.loads(p.read_text(encoding="utf-8"))))
+            return p
+
+        with mock.patch.object(journal, "record", side_effect=spy):
+            self.svc.move_card(task, "done", actor="product-agent")
+        self.assertEqual(len(captured), 1)
+        kind, ops, entry = captured[0]
+        self.assertEqual(kind, "transition")
+        updated = [op["where"]["id"] for op in ops if op["op"] == "update" and op["table"] == "cards"]
+        self.assertEqual(updated, [task, self.epic])
+        inserted = [op["row"]["card_id"] for op in ops if op["op"] == "insert" and op["table"] == "transitions"]
+        self.assertEqual(inserted, [task, self.epic])
+        epic_row = next(op["row"] for op in ops if op["op"] == "insert" and op["table"] == "transitions"
+                        and op["row"]["card_id"] == self.epic)
+        self.assertEqual((epic_row["from_state"], epic_row["to_state"], epic_row["actor"]),
+                         ("planned", "done", "manager-agent"))
+        # Replaying the very same journal entry (same key) is a no-op: no duplicate transition.
+        res = apply(self.store, entry)
+        self.assertTrue(res.get("skipped"))
+        self.assertEqual(self.epic_transitions(), [("planned", "done", "manager-agent")])
+        self.assertEqual(self.col(self.epic), "done")
 
 
 class ProxyModeDecisionTimeRegressionTest(ServiceBase):
