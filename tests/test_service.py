@@ -359,6 +359,47 @@ class CardTest(ServiceBase):
         self.assertEqual(self.svc.read_evidence(small), b"ok")
 
 
+class CriterionEvidenceKindTest(ServiceBase):
+    def setUp(self):
+        super().setUp()
+        self.to_lean_execution()
+        self.epic = self.svc.create_card(self.did, "epic", "Auth")
+        self.task = self.svc.create_card(self.did, "task", "Login endpoint", parent_id=self.epic,
+                                         assignee="developer-agent", complexity="medium", impact="medium",
+                                         risk="high", risk_dimension="security", justification="auth path")
+        self.prd_crit = self.svc.add_criterion(self.did, "prd", "Wrong password returns 401", card_id=self.task)
+        self.trd_crit = self.svc.add_criterion(self.did, "trd", "Login uses POST /login", card_id=self.task)
+
+    def test_trd_verified_with_commit_is_refused_evidence_kind_required(self):
+        ev = self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234",
+                                   author="developer-agent")
+        with self.assertRaises(Refused) as cm:
+            self.svc.set_criterion(self.trd_crit, "verified", ev, actor="qa-agent")
+        self.assertEqual(cm.exception.code, "evidence_kind_required")
+
+    def test_trd_verified_with_test_result_is_accepted(self):
+        ev = self.svc.add_evidence(self.did, "test_result", "passed", card_id=self.task, author="qa-agent")
+        self.svc.set_criterion(self.trd_crit, "verified", ev, actor="qa-agent")
+        row = self.store.conn.execute("SELECT status, evidence_id FROM criteria WHERE id=?",
+                                      (self.trd_crit,)).fetchone()
+        self.assertEqual(tuple(row), ("verified", ev))
+
+    def test_prd_verified_with_product_validation_is_accepted(self):
+        ev = self.svc.add_evidence(self.did, "product_validation", "matches PRD", card_id=self.task,
+                                   author="product-agent")
+        self.svc.set_criterion(self.prd_crit, "verified", ev, actor="qa-agent")
+        row = self.store.conn.execute("SELECT status, evidence_id FROM criteria WHERE id=?",
+                                      (self.prd_crit,)).fetchone()
+        self.assertEqual(tuple(row), ("verified", ev))
+
+    def test_prd_verified_with_commit_is_refused_evidence_kind_required(self):
+        ev = self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234",
+                                   author="developer-agent")
+        with self.assertRaises(Refused) as cm:
+            self.svc.set_criterion(self.prd_crit, "verified", ev, actor="qa-agent")
+        self.assertEqual(cm.exception.code, "evidence_kind_required")
+
+
 class ProxyModeDecisionTimeRegressionTest(ServiceBase):
     """Regression: proxy_mode must be re-read at decide(), not captured at Service init."""
 

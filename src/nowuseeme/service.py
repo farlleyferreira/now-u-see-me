@@ -412,8 +412,10 @@ class Service:
             ev = self._one("SELECT card_id, demand_id, kind FROM evidence WHERE id=?", (evidence_id,))
             if ev is None or ev["demand_id"] != crit["demand_id"] or (crit["card_id"] and ev["card_id"] != crit["card_id"]):
                 raise Refused("missing_evidence", "the evidence does not exist or belongs to another card")
-            if ev["kind"] != "test_result":
-                raise Refused("missing_evidence", "criteria are verified with test_result evidence")
+            allowed_kinds = ("test_result",) if crit["source"] == "trd" else ("test_result", "product_validation")
+            if ev["kind"] not in allowed_kinds:
+                raise Refused("evidence_kind_required",
+                              f"criteria from {crit['source']} are verified with {' or '.join(allowed_kinds)} evidence")
         self._commit("criterion", [{"op": "update", "table": "criteria",
                                     "set": {"status": status, "evidence_id": evidence_id, "updated_at": now()},
                                     "where": {"id": criterion_id}}])

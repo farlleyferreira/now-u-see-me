@@ -3,6 +3,10 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
+## v0.x — Task 4 concluída (2026-12-27)
+- `nusm_set_criterion(status="verified")`: evidência é validada após os guardas existentes de existência/mesma demanda/mesmo card; `source="trd"` só aceita `test_result` e `source="prd"` aceita `test_result` ou `product_validation`; qualquer outro kind é recusado com `evidence_kind_required`. Ator continua restrito a `qa-agent`; `failed`/`open` inalterados.
+- TDD RED focado: 4 testes novos em 0,255 s, FAILED (failures=2, errors=1); GREEN focado (novos + `CardTest` + `test_review_regressions`): 50 testes em 2,283 s, OK. Suíte completa: `~/.local/bin/uv run python -m unittest discover -s tests -t .` → 208 testes em 11,554 s, OK (exit 0).
+
 ## v0.x — Task 3 revisão corrigida (2026-12-27)
 - `nusm_create_card`: task exige `complexity`, `impact`, `risk` e `justification` string não vazia; `impact=high` mantém `justification_required`; `justification` não-string → `invalid`; task atribuída a `scout-agent` sem `is_evaluation=true` → `evaluation_required`; `is_evaluation=true` exige `level=task` e `assignee=scout-agent`.
 - `nusm_move_card`: card de avaliação só move `planned → done`, só pelo `scout-agent`, em qualquer fase aberta (sem pipeline dev/security/qa, evidência ou critério); outras roles/colunas recusadas; card comum não pula `planned → done`.
