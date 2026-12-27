@@ -64,6 +64,10 @@
 ## Operator decision — publication
 No GitHub/PyPI publication until the full v1.0 runs end to end. v0.1 exit criterion is now only the 5 real demands.
 
+## Operator decision — 5 real demands (2026-12-27)
+As 5 demandas reais (critério de saída da v0.1) só serão executadas em produção após a v1.0.
+**v0.1 está encerrada.** Próxima etapa: planejar e executar a v0.x (ver docs/next-phase-notes.md).
+
 ## Update — itens 1, 2, 3 executados (2026-12-27)
 
 ### Item 1 — 8 decisões corrigidas para by_proxy=1
