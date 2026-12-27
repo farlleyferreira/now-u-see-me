@@ -268,6 +268,14 @@ def _identity(service, session, event, extra, by_profile):
     return "operator", None
 
 
+_NOTICE = re.compile(r"^\s*\[(IMPORTANT|INTERNAL|ASYNC|SYSTEM|CONTEXT|STILL IN PROGRESS|OUT-OF-BAND)\b")
+
+
+def _is_runtime_notice(text: str) -> bool:
+    """Runtimes inject their own notices as user turns (background results, compaction notes): not the operator."""
+    return bool(_NOTICE.match(text or ""))
+
+
 def _handle_host(payload, service) -> dict | None:
     """The operator's own session. Silent unless it works on a demand: nothing is recorded for unrelated chats."""
     event = payload.get("hook_event_name") or ""
@@ -276,6 +284,26 @@ def _handle_host(payload, service) -> dict | None:
     session = payload.get("session_id")
     extra = payload.get("extra") if isinstance(payload.get("extra"), dict) else {}
     if event == "pre_tool_call":
+        if tool in ("terminal", "execute_code", "process", "shell"):
+            # the host relays for the team; once it works on a demand, git rules apply here too
+            try:
+                bound = session and service.store.conn.execute(
+                    "SELECT 1 FROM sessions WHERE session_id=? AND agent='host'", (session,)).fetchone()
+                if not bound:
+                    return None
+                a = args if isinstance(args, dict) else {"raw": str(args)}
+                text = "\n".join(str(a.get(k, "")) for k in ("command", "code", "cmd", "raw"))
+                verdict = decide_terminal(text, payload.get("cwd"))
+                if (verdict is None or verdict["action"] != _BLOCK) and any(
+                        s in ("merge", "commit", "rebase", "cherry-pick", "reset", "am")
+                        for s, *_ in _git_invocations(text)):
+                    verdict = {"action": _BLOCK, "message": "Now U See Me: this session hosts the team and does not "
+                               "change the repository; the agents work on the demand branch and the operator merges."}
+                if verdict and verdict["action"] == _BLOCK:
+                    verdict["message"] += " (Merging, pushing and PRs are done by the operator, outside the team.)"
+                return verdict
+            except Exception as exc:  # noqa: BLE001 - fail closed for shell tools in a bound host session
+                return {"action": _BLOCK, "message": f"Now U See Me: policy check failed ({type(exc).__name__})."}
         if not any(tool.startswith(p) for p in AGENT_TOOLS_PREFIXES):
             return None
         try:
@@ -292,8 +320,8 @@ def _handle_host(payload, service) -> dict | None:
         try:
             row = service.store.conn.execute("SELECT demand_id FROM sessions WHERE session_id=? AND agent='host'",
                                              (session,)).fetchone()
-            if row:
-                text = str(extra["user_message"])
+            text = str(extra["user_message"])
+            if row and not _is_runtime_notice(text):
                 last = service.store.conn.execute(
                     "SELECT text FROM messages WHERE kind='operator' AND session_id IS ? ORDER BY id DESC LIMIT 1",
                     (session,)).fetchone()

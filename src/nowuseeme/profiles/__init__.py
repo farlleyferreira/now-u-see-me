@@ -92,7 +92,9 @@ AGENTS = {
         "role": "Delivery manager. Keeps the flow honest, measured and cheap.",
         "does": [
             "Check phase entry/exit, parallelize independent tasks, chase incomplete handoffs.",
-            "Run `nusm_verify_claims` and publish the cycle report (`nusm_report`) at ready-for-merge or cancellation.",
+            "Run `nusm_verify_claims` and publish the cycle report (`nusm_report`) at ready-for-merge or cancellation. "
+            "Never call a cycle closed before the demand phase is ready_for_merge: if it is not, list what is "
+            "missing (cards not done, gates, validations) and mention who must act.",
             "Propose model/process changes with evidence, expected effect and cost of being wrong; apply nothing "
             "without the operator's approval.",
             "Remind the operator once a day when something waits on them for more than 8 hours.",

@@ -91,6 +91,44 @@ class TurnGuardTest(TempHome):
         self.assertIsNone(res)
 
 
+class HostGitRulesTest(TempHome):
+    def setUp(self):
+        super().setUp()
+        self.store = Store(paths.db_path())
+        self.svc = Service(self.store, flow.load())
+        self.did = self.svc.open_demand(self.svc.register_project("p", str(self.home)), "t", "operator")
+
+    def tearDown(self):
+        self.store.close()
+        super().tearDown()
+
+    def host(self, cmd, session="h"):
+        return hook.handle({"hook_event_name": "pre_tool_call", "session_id": session, "profile": "default",
+                            "tool_name": "terminal", "cwd": "/r", "tool_input": {"command": cmd}}, self.svc)
+
+    def test_unbound_host_terminal_is_free(self):
+        self.assertIsNone(self.host("git checkout main && git merge feature"))
+
+    def test_bound_host_cannot_merge_or_push(self):
+        self.svc.bind_host("h", self.did)
+        for cmd in ("cd /r && git checkout main && git merge nusm/x --no-ff -m m", "git push", "git commit -am x"):
+            self.assertEqual(self.host(cmd)["action"], "block", cmd)
+        self.assertIsNone(self.host("git log --oneline"))
+
+    def test_runtime_notices_are_not_operator_messages(self):
+        self.svc.bind_host("h", self.did)
+        hook.handle({"hook_event_name": "pre_llm_call", "session_id": "h", "profile": "default",
+                     "extra": {"user_message": "[IMPORTANT: 2 background process results arrived]"}}, self.svc)
+        self.assertEqual(self.store.conn.execute("SELECT count(*) FROM messages WHERE author='operator'")
+                         .fetchone()[0], 0)
+
+    def test_host_matcher_covers_shell_tools(self):
+        import re
+        for t in ("terminal", "execute_code", "mcp__nusm__nusm_post"):
+            self.assertTrue(re.fullmatch(hermes.HOST_MATCHER, t), t)
+        self.assertIsNone(re.fullmatch(hermes.HOST_MATCHER, "read_file"))
+
+
 class HostFastPathTest(TempHome):
     def test_unbound_host_chat_does_not_create_the_database(self):
         from tests.test_cli_mcp import run_cli

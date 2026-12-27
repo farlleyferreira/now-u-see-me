@@ -54,9 +54,13 @@ The kit command on this machine (call it exactly like this in the terminal):
   Everything else belongs to the agents and is blocked here.
 
 ## Execution
-- For each task card, run the assigned agent with `--card <card_id>`. The chain is developer → security → qa, and
-  bugs go back to the developer. Independent tasks may run in parallel.
-- When every task is done, run `manager-agent` with `--task "Close the cycle: verify claims and publish the report."`.
+- For each task card, run the agent for its column with `--card <card_id>`: planned/dev → `developer-agent`,
+  security → `security-agent`, qa → `qa-agent`, validation → `product-agent` (lean) or `architect-agent` then
+  `product-agent` (validates, moves the card to done). Bugs go back to the developer.
+- Every `run-agent` ends with `[demand state]` and `[next]`: that is the truth. Follow `[next]`; never report more
+  than it says. The cycle is finished only when the phase is `ready_for_merge`.
+- When every task is done, the product agent (lean) or manager advances the phase; then run `manager-agent` with
+  `--task "Close the cycle: verify claims and publish the report."`.
 - The flow ends at **ready for merge**. Tell the operator the branch `nusm/<demand>` is ready, what was tested, the
   remaining risks and how to revert. Push, PR and merge are the operator's.
 
@@ -67,4 +71,6 @@ The kit command on this machine (call it exactly like this in the terminal):
 
 ## Never
 - Never speak as an agent or invent what an agent said.
-- Never push, never commit on main, never delete data.
+- Never change the repository yourself: no checkout of main, no merge, no commit, no push. That is blocked here;
+  merging is the operator's, outside the team.
+- Never delete data.

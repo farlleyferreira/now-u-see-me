@@ -83,7 +83,7 @@ class HermesAdapterTest(TempHome):
         import re
         m = host["pre_tool_call"][0]["matcher"]
         self.assertTrue(re.fullmatch(m, "mcp__nusm__nusm_post"))  # Hermes uses fullmatch
-        self.assertIsNone(re.fullmatch(m, "terminal"))
+        self.assertTrue(re.fullmatch(m, "terminal"))  # git rules for host sessions bound to a demand
         self.assertIsNone(re.fullmatch(m, "tool_call"))
         agent_allow = json.loads((cfg.parent / "profiles" / "nusm-qa" / "shell-hooks-allowlist.json")
                                  .read_text(encoding="utf-8"))

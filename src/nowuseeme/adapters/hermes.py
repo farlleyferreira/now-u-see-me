@@ -23,7 +23,9 @@ from pathlib import Path
 from .. import context, paths, profiles
 
 HOST_PROFILE = "default"
-HOST_MATCHER = "mcp__(nusm|nowuseeme)__.*"
+# Kit tools, plus shell tools: a host session that works on a demand gets the git rules too (no push, no merge or
+# commit on main). Unrelated sessions exit after one read-only lookup.
+HOST_MATCHER = "mcp__(nusm|nowuseeme)__.*|terminal|execute_code|process"
 MCP_NAME = "nusm"  # tool names become mcp__nusm__<tool>
 LEGACY_MCP_NAMES = ("nowuseeme",)
 LEGACY_PROFILES = ("nowuseeme", "nusm-phase0")

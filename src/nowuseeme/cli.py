@@ -80,6 +80,19 @@ def main(argv=None) -> int:
         return 1
 
 
+def _state_footer(svc, demand_id) -> str:
+    """The database's view after a turn, so the host never reports more than what is recorded."""
+    from . import context
+    d = svc.store.conn.execute("SELECT track, phase, status FROM demands WHERE id=?", (demand_id,)).fetchone()
+    cards = svc.store.conn.execute("SELECT column_name, count(*) FROM cards WHERE demand_id=? AND level!='epic' "
+                                   "GROUP BY column_name", (demand_id,)).fetchall()
+    gates = svc.gate_status(demand_id)
+    g = ", ".join(f"{k}: {'approved' if v['approved'] else 'NOT approved'}" for k, v in gates.items()) or "none yet"
+    c = ", ".join(f"{r[0]}={r[1]}" for r in cards) or "none"
+    return (f"[demand state] phase={d['phase']} track={d['track'] or '-'} status={d['status']} | gates: {g} | "
+            f"cards: {c}\n[next] {context.next_step(d['track'], d['phase'])}")
+
+
 def _host_bound(payload) -> bool:
     """Read-only: is this operator session already working on a demand?"""
     import sqlite3
@@ -137,7 +150,7 @@ def _run(args) -> int:
                     print(json.dumps(res))
                     return 0
                 if not str(payload.get("tool_name") or "").startswith(hook.AGENT_TOOLS_PREFIXES):
-                    return 0
+                    return 0  # shell tools in an unrelated session: the operator's own work
             else:
                 return 0
         try:
@@ -228,6 +241,7 @@ def _run(args) -> int:
             text = f"{args.agent} posted nothing to the thread. Its final output:\n{res['output']}"
         if not res["ok"]:
             text = f"run-agent FAILED ({res.get('provider')}):\n{res['output']}\n\n" + (text if posted else "")
+        text += "\n\n" + _state_footer(svc, args.demand)
         _out(args, res, text)
         return 0 if res["ok"] else 1
     return 2
