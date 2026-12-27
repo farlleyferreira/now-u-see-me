@@ -181,6 +181,58 @@ class HermesAdapterTest(TempHome):
         self.assertEqual(cmd[cmd.index("-m") + 1], hermes.STRONG["anthropic"])
         self.assertEqual(cmd[cmd.index("--source") + 1], "cli")
 
+    def test_model_for_cheap_roles_use_haiku_on_anthropic(self):
+        for agent in ("scout-agent", "planner-agent", "data-agent"):
+            with self.subTest(agent=agent):
+                self.assertIn(agent, hermes.CHEAP_ROLES)
+                self.assertEqual(hermes.model_for(agent, "anthropic"), "claude-haiku-4-5")
+
+    def test_model_for_other_roles_use_sonnet_on_anthropic(self):
+        strong_roles = set(profiles.AGENTS) - hermes.CHEAP_ROLES
+        self.assertEqual(len(strong_roles), 6)
+        for agent in sorted(strong_roles):
+            with self.subTest(agent=agent):
+                self.assertEqual(hermes.model_for(agent, "anthropic"), "claude-sonnet-4-6")
+
+    def test_model_for_non_anthropic_providers_has_no_mapping(self):
+        for agent in profiles.AGENTS:
+            for provider in ("openai-codex", "nous"):
+                with self.subTest(agent=agent, provider=provider):
+                    self.assertIsNone(hermes.model_for(agent, provider))
+
+    def test_run_agent_scout_and_planner_use_cheap_model(self):
+        for agent in ("scout-agent", "planner-agent"):
+            with self.subTest(agent=agent):
+                r = FakeRunner(results=[(0, "done", "")])
+                hermes.run_agent(self.svc, self.did, agent, "look", runner=r, consult=True)
+                cmd, _ = r.calls[0]
+                self.assertEqual(cmd[cmd.index("-m") + 1], "claude-haiku-4-5")
+
+    def test_run_agent_developer_uses_strong_model(self):
+        r = FakeRunner(results=[(0, "done", "")])
+        hermes.run_agent(self.svc, self.did, "developer-agent", "implement", runner=r, consult=True)
+        cmd, _ = r.calls[0]
+        self.assertEqual(cmd[cmd.index("-m") + 1], "claude-sonnet-4-6")
+
+    def test_run_agent_fallback_provider_has_no_model_override(self):
+        r = FakeRunner(results=[(1, "", "usage limit reached"), (0, "ok", "")])
+        res = hermes.run_agent(self.svc, self.did, "scout-agent", "look", runner=r, consult=True)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["provider"], "openai-codex")
+        first, _ = r.calls[0]
+        second, _ = r.calls[1]
+        self.assertEqual(first[first.index("-m") + 1], "claude-haiku-4-5")
+        self.assertEqual(second[second.index("--provider") + 1], "openai-codex")
+        self.assertNotIn("-m", second)
+
+    def test_cli_run_agent_defaults_to_window_false_when_flag_omitted(self):
+        fake = mock.Mock(return_value={"ok": True, "provider": "anthropic", "output": ""})
+        with mock.patch("nowuseeme.app.open_service", return_value=self.svc), \
+                mock.patch.object(hermes, "run_agent", fake):
+            self.assertEqual(cli.main(["run-agent", "security-agent", "--demand", self.did,
+                                       "--task", "scan"]), 0)
+        self.assertIs(fake.call_args.kwargs["window"], False)
+
     def test_cli_run_agent_window_flag_passes_through(self):
         fake = mock.Mock(return_value={"ok": True, "provider": "anthropic", "output": ""})
         with mock.patch("nowuseeme.app.open_service", return_value=self.svc), \

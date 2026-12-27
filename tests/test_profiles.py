@@ -5,7 +5,7 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
-from nowuseeme.profiles import render, caveman_block, AGENTS, protocol
+from nowuseeme.profiles import render, caveman_block, lean_budget_block, LEAN_CALLS, AGENTS, protocol
 
 
 class TestCavemanBlock(unittest.TestCase):
@@ -61,6 +61,10 @@ class TestRenderContainsCaveman(unittest.TestCase):
                     soul,
                     f"render('{agent}') must contain the caveman block"
                 )
+
+    def test_lean_budget_block_precedes_caveman(self):
+        soul = render("developer-agent")
+        self.assertLess(soul.find("Limite de chamadas de ferramenta"), soul.find(caveman_block()[:80]))
 
     def test_caveman_block_at_end(self):
         """The caveman block should appear after the protocol section."""
@@ -120,6 +124,42 @@ class TestLifecycleInstructions(unittest.TestCase):
         self.assertIn("not shown for approval", text)
         self.assertIn("in addition to the agent mirror", text)
         self.assertIn("never replacing it", text)
+
+
+class TestLeanCallBudget(unittest.TestCase):
+    """Explicit per-role tool-call budget in every SOUL (Task 10)."""
+
+    def test_table_complete_for_all_nine_agents_and_ordered(self):
+        self.assertEqual(set(LEAN_CALLS), set(AGENTS))
+        self.assertEqual(len(LEAN_CALLS), 9)
+        for agent, budget in LEAN_CALLS.items():
+            with self.subTest(agent=agent):
+                self.assertIsInstance(budget, tuple)
+                self.assertEqual(len(budget), 3)
+                low, medium, high = budget
+                self.assertTrue(all(isinstance(n, int) and n > 0 for n in budget))
+                self.assertLess(low, medium)
+                self.assertLess(medium, high)
+
+    def test_every_agent_render_contains_budget_with_its_numbers(self):
+        for agent, (low, medium, high) in LEAN_CALLS.items():
+            with self.subTest(agent=agent):
+                soul = render(agent)
+                for text in (str(low), str(medium), str(high)):
+                    self.assertIn(text, soul)
+                self.assertIn("trilha lean", soul)
+                self.assertIn("máximo", soul)
+                self.assertIn("teto absoluto", soul)
+                self.assertIn("pare e entregue o resultado com evidência", soul)
+
+    def test_budget_block_matches_table(self):
+        for agent, (low, medium, high) in LEAN_CALLS.items():
+            with self.subTest(agent=agent):
+                block = lean_budget_block(agent)
+                self.assertIn(f"máximo {low} chamadas", block)
+                self.assertIn(f"{medium} para média", block)
+                self.assertIn(f"{high} para alta", block)
+                self.assertIn(f"Seu teto absoluto é {high}", block)
 
 
 if __name__ == "__main__":

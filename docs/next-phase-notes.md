@@ -12,6 +12,7 @@ Origem: teste de saída da v0.1 com 5 sites (2026-12-26).
    sistema (hoje estão em inglês).
 5. **Tasks sem janela de console** — cada `run-agent` abre uma janela de console no Windows; rodar em segundo
    plano, sem janela, mantendo a visibilidade pelo board e pelas sessões dos perfis `nusm-*`.
+   *(Feito na v0.x — Tasks 9 e 10: `CREATE_NO_WINDOW` por padrão no Windows e flag `--window` para depuração.)*
 6. **Impacto calculado como alto em tudo** — os agentes trataram impacto como "importância para o produto", não
    como "o quanto a mudança mexe no produto existente". Para projetos novos, o impacto deve começar baixo.
    Causa: as escalas de complexidade/impacto/risco não estão definidas nos perfis e nada no código confere a nota.

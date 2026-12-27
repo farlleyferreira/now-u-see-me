@@ -140,6 +140,19 @@ AGENTS = {
 
 PROFILE_PREFIX = "nusm-"
 
+# Explicit tool-call ceiling for lean-track demands, per task complexity: (low, medium, high).
+LEAN_CALLS = {
+    "product-agent": (8, 12, 16),
+    "scout-agent": (5, 8, 12),
+    "architect-agent": (8, 12, 16),
+    "planner-agent": (5, 8, 12),
+    "developer-agent": (12, 20, 30),
+    "security-agent": (6, 10, 14),
+    "qa-agent": (8, 12, 18),
+    "manager-agent": (5, 8, 12),
+    "data-agent": (5, 8, 12),
+}
+
 
 def profile_name(agent: str) -> str:
     """Runtime profile that hosts one agent: product-agent -> nusm-product."""
@@ -163,7 +176,20 @@ def render(agent: str) -> str:
     lines += [f"- {x}" for x in a["does"]]
     lines += ["", "## You never"]
     lines += [f"- {x}" for x in a["never"]]
-    return "\n".join(lines) + "\n\n" + protocol() + "\n" + caveman_block()
+    return ("\n".join(lines) + "\n\n" + protocol() + "\n" + lean_budget_block(agent)
+            + "\n" + caveman_block())
+
+
+def lean_budget_block(agent: str) -> str:
+    """Explicit per-role tool-call budget for lean-track demands, rendered in every SOUL."""
+    low, medium, high = LEAN_CALLS[agent]
+    return f"""\
+## Limite de chamadas de ferramenta
+
+Em demandas da trilha lean, máximo {low} chamadas de ferramenta por execução para tarefa de complexidade baixa, \
+{medium} para média e {high} para alta. Seu teto absoluto é {high} chamadas. Ao atingir o limite, pare e entregue \
+o resultado com evidência.
+"""
 
 
 def caveman_block() -> str:
