@@ -63,3 +63,19 @@
 
 ## Operator decision — publication
 No GitHub/PyPI publication until the full v1.0 runs end to end. v0.1 exit criterion is now only the 5 real demands.
+
+## Pending — approved by the operator, to run in a new session
+1. **Correct the 8 site decisions to by-proxy.** Demands (5-site exit test): dem_5d281a7c7b9d (bakery-landing),
+   dem_41b75ee40faf (portfolio), dem_83a8a58c6885 (todo-app), dem_067eab75a9e2 (contact-form),
+   dem_5bc67d986a07 (unit-converter). All their decisions were taken by the assistant but stored with by_proxy=0.
+   Fix through a journaled update (kind `decision`), post a `system` message on each demand explaining the
+   correction, and keep note 10 in docs/next-phase-notes.md (root cause: long-lived MCP reads proxy_mode only at
+   start) as an open bug.
+2. **Delete the 14 test demands through the manager-agent, on the operator's order.** The 5 above plus the 9 older
+   test demands (projects nusm-smoke-repo, nusm-e2e, nusm-e2e-b, nusm-e2e-c). The manager has no delete tool yet:
+   add MCP tool `nusm_delete` (manager-agent only; requires `order_message_id` of an operator message; calls
+   Service.delete), with tests. Record the operator's order verbatim as an operator message
+   ("As 14 demandas de teste no banco: só o manager apaga sob minha ordem" — operator answer, 2026-12-26), then run
+   `run-agent manager-agent` to delete each demand citing that message. Verify the `deletions` rows.
+3. Then: simulated-crash test for the v0.1 exit criterion ("zero state loss"), and close v0.1.
+Notes for the next phase: docs/next-phase-notes.md (14 items; #14 caveman is imperative).
