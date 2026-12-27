@@ -82,6 +82,26 @@ class McpTest(TempHome):
         names = {t["name"] for t in self.rpc("tools/list")["tools"]}
         self.assertTrue({"nusm_post", "nusm_decide", "nusm_move_card", "nusm_context"} <= names)
 
+    def test_evaluation_flag_is_advertised(self):
+        tool = next(t for t in self.rpc("tools/list")["tools"] if t["name"] == "nusm_create_card")
+        self.assertEqual(tool["inputSchema"]["properties"].get("is_evaluation", {}).get("type"), "boolean")
+
+    def test_create_card_evaluation_assignment(self):
+        pid = self.svc.register_project("demo", str(self.home))
+        did = self.svc.open_demand(pid, "Change", "operator")
+        args = dict(demand_id=did, level="task", title="Evaluate the UI", complexity="low", impact="low", risk="low")
+        for owner in ({}, {"assignee": "developer-agent"}):
+            with self.subTest(owner=owner):
+                _, raw = self.tool("nusm_create_card", **args, is_evaluation=True, **owner)
+                self.assertTrue(raw.get("isError"), raw)
+                self.assertIn("scout-agent", raw["content"][0]["text"])
+        self.assertEqual(self.svc.store.conn.execute("SELECT count(*) FROM cards").fetchone()[0], 0)
+        for flag, owner in (({"is_evaluation": True}, "scout-agent"), ({}, "developer-agent"), ({}, None)):
+            result, raw = self.tool("nusm_create_card", **args, **flag, assignee=owner)
+            self.assertIsNotNone(result, raw)
+            row = self.svc.store.conn.execute("SELECT * FROM cards WHERE id=?", (result["card_id"],)).fetchone()
+            self.assertEqual((row["is_evaluation"], row["assignee"]), (bool(flag), owner))
+
     def test_mcp_refusal_is_error(self):
         out, raw = self.tool("nusm_advance_phase", demand_id="nope", actor="x")
         self.assertTrue(raw["isError"])

@@ -55,6 +55,8 @@ AGENTS = {
         "does": [
             "Create cards with `nusm_create_card`. Tasks carry complexity, impact and risk with a justification; "
             "epics aggregate; subtasks have no score.",
+            "For a task whose purpose is evaluation, set is_evaluation=true and assignee=scout-agent. "
+            "Leave the flag unset for implementation tasks that carry the scout's scores.",
             "Trace every acceptance criterion (PRD and TRD) to the task/subtask that proves it (`nusm_add_criterion`).",
             "Medium risk → add a rollback plan criterion; high risk → also a specific protection with evidence.",
         ],

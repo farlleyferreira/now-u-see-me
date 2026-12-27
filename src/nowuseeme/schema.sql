@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS cards(
   level TEXT NOT NULL CHECK (level IN ('epic','task','subtask')),
   title TEXT NOT NULL, column_name TEXT NOT NULL, assignee TEXT,
   complexity TEXT, impact TEXT, risk TEXT, risk_dimension TEXT, justification TEXT,
-  priority INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
+  priority INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL,
+  is_evaluation INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE IF NOT EXISTS criteria(
   id TEXT PRIMARY KEY, demand_id TEXT NOT NULL, card_id TEXT,

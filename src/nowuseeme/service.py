@@ -273,7 +273,7 @@ class Service:
 
     # ---- cards, criteria, evidence --------------------------------------------------------
     def create_card(self, demand_id, level, title, parent_id=None, assignee=None, complexity=None, impact=None,
-                    risk=None, risk_dimension=None, justification=None, priority=0) -> str:
+                    risk=None, risk_dimension=None, justification=None, priority=0, is_evaluation: bool = False) -> str:
         self._demand(demand_id)
         self._choice("level", level, LEVELS)
         for name, v in (("complexity", complexity), ("impact", impact), ("risk", risk)):
@@ -283,6 +283,10 @@ class Service:
                           "impact=high requires a non-empty justification listing affected files")
         if level == "subtask" and any(v is not None for v in (complexity, impact, risk)):
             raise Refused("subtask_no_score", "subtasks have no complexity/impact/risk of their own")
+        if not isinstance(is_evaluation, bool):
+            raise Refused("invalid", "is_evaluation must be a boolean")
+        if is_evaluation and (level != "task" or assignee != "scout-agent"):
+            raise Refused("invalid", "evaluation cards must be tasks assigned to scout-agent")
         if assignee is not None and assignee not in self.flow.agents:
             raise Refused("invalid", f"unknown assignee {assignee!r}")
         if parent_id is not None:
@@ -294,7 +298,7 @@ class Service:
             "id": cid, "demand_id": demand_id, "parent_id": parent_id, "level": level, "title": mask(title),
             "column_name": "planned", "assignee": assignee, "complexity": complexity, "impact": impact, "risk": risk,
             "risk_dimension": risk_dimension, "justification": mask(justification) if justification else None,
-            "priority": int(priority or 0), "created_at": now()})])
+            "is_evaluation": int(is_evaluation), "priority": int(priority or 0), "created_at": now()})])
         return cid
 
     def _entered_at(self, card_id, column) -> float:

@@ -3,6 +3,10 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
+## v0.x — Task 3 concluída (2026-12-27)
+- `nusm_create_card` aceita `is_evaluation`: quando verdadeiro, exige uma task atribuída a `scout-agent`. Tasks comuns continuam aceitando outros responsáveis ou nenhum. A migração para o schema v3 preserva os responsáveis e marca os cards antigos como não avaliativos.
+- Verificação no worktree: 3 testes focados passaram (schema MCP, atribuição, migração); `~/.local/bin/uv run python -m unittest discover -s tests -t .`: 191 testes em 11,040 s, OK. Sem alterações em perfis instalados ou dados reais nesta etapa.
+
 ## Regras de operação (do operador)
 - Trabalho autônomo, dependência zero do operador. Decisões pequenas → `docs/decisions.md`.
 - Provedores: Anthropic → OpenAI/Codex (assinatura) → Nous Portal. **Nunca Ollama.** Trocar ao bater limite.

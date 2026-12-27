@@ -45,6 +45,7 @@ TOOLS = {
     "nusm_create_card": ("Create an epic, task or subtask. Tasks carry complexity/impact/risk; subtasks do not.",
                          _obj(["demand_id", "level", "title"], demand_id=S, title=S, parent_id=S, assignee=S,
                               complexity=S, impact=S, risk=S, risk_dimension=S, justification=S,
+                              is_evaluation={"type": "boolean", "description": "Evaluation task; requires scout-agent as assignee."},
                               level={"type": "string", "enum": ["epic", "task", "subtask"]})),
     "nusm_move_card": ("Move a card one column: planned→dev→security→qa→validation→done, or back to dev from "
                        "security/qa. Evidence rules are enforced.",
@@ -108,8 +109,8 @@ def call(svc: Service, name: str, a: dict):
     if name == "nusm_advance_phase":
         return {"phase": svc.advance_phase(a["demand_id"], a["actor"])}
     if name == "nusm_create_card":
-        keys = ("parent_id", "assignee", "complexity", "impact", "risk", "risk_dimension", "justification")
-        return {"card_id": svc.create_card(a["demand_id"], a["level"], a["title"], **{k: a.get(k) for k in keys})}
+        keys = ("parent_id", "assignee", "complexity", "impact", "risk", "risk_dimension", "justification", "is_evaluation")
+        return {"card_id": svc.create_card(a["demand_id"], a["level"], a["title"], **{k: a[k] for k in keys if k in a})}
     if name == "nusm_move_card":
         svc.move_card(a["card_id"], a["to_column"], a["actor"], a.get("reason"))
         return {"column": a["to_column"]}

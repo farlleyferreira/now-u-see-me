@@ -50,12 +50,16 @@ class StoreTest(TempHome):
             CREATE TABLE evidence(id TEXT PRIMARY KEY, demand_id TEXT NOT NULL, card_id TEXT, kind TEXT NOT NULL,
               data BLOB NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, truncated INTEGER NOT NULL DEFAULT 0,
               commit_sha TEXT, created_at REAL NOT NULL);
+            CREATE TABLE cards(id TEXT PRIMARY KEY, demand_id TEXT, assignee TEXT);
+            INSERT INTO cards VALUES('c','d','developer-agent');
             CREATE TABLE applied(key TEXT PRIMARY KEY, applied_at REAL NOT NULL);
             INSERT INTO demands VALUES('d','p','t',NULL,'interview','open',NULL,0,NULL);
         """)
         raw.close()
         s = Store(db, backup_dir=paths.backups_dir())
         self.assertEqual(s.schema_version(), SCHEMA_VERSION)
+        self.assertEqual(tuple(s.conn.execute("SELECT assignee, is_evaluation FROM cards").fetchone()),
+                         ("developer-agent", 0))
         self.assertEqual(s.conn.execute("SELECT risk_flags FROM demands").fetchone()[0], "[]")
         s.close()
 
