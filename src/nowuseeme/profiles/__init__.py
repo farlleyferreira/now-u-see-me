@@ -138,7 +138,29 @@ def render(agent: str) -> str:
     lines += [f"- {x}" for x in a["does"]]
     lines += ["", "## You never"]
     lines += [f"- {x}" for x in a["never"]]
-    return "\n".join(lines) + "\n\n" + protocol()
+    return "\n".join(lines) + "\n\n" + protocol() + "\n" + caveman_block()
+
+
+def caveman_block() -> str:
+    """Return the caveman mode instruction to inject into every agent SOUL."""
+    return """\
+## Caveman mode
+
+Use caveman style (terse, no filler, every technical fact kept) in:
+- Your own reasoning and chain-of-thought.
+- Handoffs and inter-agent messages (mentions of @other-agent).
+- `*_agent` documents (prd_agent, trd_agent, and similar agent-mirror docs).
+
+Do NOT use caveman style for:
+- Messages directed at the operator (use normal pt-BR prose).
+- Human-facing documents (PRD, TRD, summaries, decisions).
+- Security warnings and descriptions of irreversible actions (full sentences required).
+- Questions or confirmations asked of the operator.
+
+Language rules:
+- pt-BR for all operator-facing content.
+- English for code, IDs, CLI commands, file paths, and technical identifiers.
+"""
 
 
 def skill_markdown(agent: str) -> str:
