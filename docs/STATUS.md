@@ -44,3 +44,19 @@
 - Live smoke after the fixes passed (demand `dem_d111527f1a31`): product-agent posted to the thread, mentioned @scout-agent, registered a claim (`index.html:1`); 14 runs with tokens attributed to the agent; 245 checkpoints.
 - Known limit: git called from Python with list-form argv is not seen by the hook.
 - Next: run the 5 real demands (by proxy), then CI/publication prep.
+
+## Update — visibility and enforcement (operator feedback: "no agents, no board, no profiles")
+- Root cause: `/now-u-see-me` in the default profile loaded a stale skill from the old fluxo-agentico kit. The old kit
+  was removed entirely (skills, Claude agents, settings entries, uv tool, ~/.fluxo).
+- One Hermes profile per agent (`nusm-product` … `nusm-data`) with its own SOUL, MCP server and hooks; agent runs use
+  `--source cli`, so they appear in each profile's session list. Identity comes from the hook payload `profile`.
+- Host = the operator's default profile: entry skill, MCP `nusm`, two hooks (matcher is a fullmatch:
+  `mcp__(nusm|nowuseeme)__.*|terminal|execute_code|process`). Unrelated sessions: one read-only lookup, nothing
+  recorded. A host session bound to a demand follows git rules (no merge/commit/push).
+- Local board (`now-u-see-me board`): phases, kanban, agents (calls/tokens/activity), documents, decisions, thread;
+  approve/reject gates. 127.0.0.1 + token cookie + Host/Origin checks.
+- Turn guard: developer/security/qa only during execution on a card in their column; planner only in planning;
+  commits blocked before execution; packets carry the real gate status; run-agent prints `[demand state]`/`[next]`.
+- Verified end to end through the real host (demand dem_57c95c11f963): interview → summary approved in chat →
+  dev → security → qa → product validation → done → ready_for_merge → manager report; main untouched.
+- 167 tests OK.

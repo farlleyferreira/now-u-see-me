@@ -137,3 +137,16 @@ class HostFastPathTest(TempHome):
         r = run_cli("hook", stdin=json.dumps(payload))
         self.assertEqual((r.returncode, r.stdout.strip()), (0, ""))
         self.assertFalse(paths.db_path().exists())
+
+
+class ManagerAfterCloseTest(TempHome):
+    def test_manager_runs_on_a_closed_demand_others_do_not(self):
+        store = Store(paths.db_path())
+        svc = Service(store, flow.load())
+        did = svc.open_demand(svc.register_project("p", str(self.home)), "t", "operator")
+        store.conn.execute("UPDATE demands SET status='ready_for_merge', phase='ready_for_merge' WHERE id=?", (did,))
+        store.conn.commit()
+        svc.check_turn(did, "manager-agent")
+        with self.assertRaises(Refused):
+            svc.check_turn(did, "product-agent")
+        store.close()

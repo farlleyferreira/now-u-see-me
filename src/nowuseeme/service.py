@@ -454,6 +454,8 @@ class Service:
             raise Refused("unknown_agent", agent)
         if consult:
             return  # a consultation answers a question; commits are still blocked outside execution by the hook
+        if agent == "manager-agent":
+            return  # the manager closes cycles (ready_for_merge/cancelled) and reports at any time
         if d["status"] != "open":
             raise Refused("closed", f"demand is {d['status']}")
         if agent == "planner-agent" and d["phase"] not in ("planning", "plan_review"):

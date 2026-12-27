@@ -290,7 +290,7 @@ def run_agent(svc, demand_id: str, agent: str, task: str, card_id: str | None = 
     try:
         for provider in PROVIDERS:
             cmd = ["hermes", "-p", profiles.profile_name(agent), "chat", "-Q", "--query-file", qfile,
-                   "--provider", provider, "--source", "tool", "--accept-hooks", "--ignore-rules",
+                   "--provider", provider, "--source", "cli", "--accept-hooks", "--ignore-rules",
                    "-t", TOOLSETS[agent], "--max-turns", "80"]
             model = model_for(agent, provider)
             if model:

@@ -137,6 +137,7 @@ class HermesAdapterTest(TempHome):
         hermes.run_agent(self.svc, self.did, "security-agent", "scan", runner=r)  # interview: read-only risk look
         cmd, kw = r.calls[0]
         self.assertEqual(cmd[:3], ["hermes", "-p", "nusm-security"])
+        self.assertEqual(cmd[cmd.index("--source") + 1], "cli")  # visible in the Hermes session pickers
         self.assertEqual(kw["cwd"], str(self.home))
 
     def test_run_agent_fresh_session_lean_flags(self):

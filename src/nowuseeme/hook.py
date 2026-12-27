@@ -182,6 +182,13 @@ def _touches_data_dir(text: str) -> bool:
     d = str(paths.data_dir())
     variants = {d, d.replace("\\", "/"), d.lower(), d.replace("\\", "/").lower()}
     low = text.replace("\\\\", "\\")
+    # Running the launcher is the kit's own control plane — not a data-dir write.
+    # Strip all variants of the launcher path before checking so that `run-agent`
+    # commands (which mention the launcher by its full path) are not blocked.
+    _lp = paths.data_dir() / "bin" / "nusm_launch.py"
+    for _lv in {str(_lp), _lp.as_posix(), str(_lp).lower(), _lp.as_posix().lower()}:
+        if _lv:
+            low = re.sub(re.escape(_lv), "", low, flags=re.IGNORECASE)
     return any(v and (v in low or v in low.lower()) for v in variants)
 
 
