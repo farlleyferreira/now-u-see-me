@@ -3,13 +3,27 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
-## Estado atual (2026-12-27) — v0.x concluída e validada
+## Estado atual (2026-12-27) — skills por papel criadas; repo publicado no GitHub
 
-Branch `nusm/v0.x` mergeado em `main` (fast-forward, 14 commits). Branch e worktree removidos. 255 testes OK.
-Kit reinstalado. Teste de validação ponta a ponta executado (demanda `dem_67eb5cfaaa97`, lsm-ga-demo, lean).
-Confirmação visual: `run-agent` **não abriu janela de console** (fix Task 9 ativo).
+Branch `nusm/v0.x` mergeado em `main`. 255 testes OK (v0.x). Repo criado em **https://github.com/farlleyferreira/now-u-see-me** (público, Apache-2.0).
 
-**Próximo passo:** planejar v1.0 — parity-matrix completa, doctor verde nas 3 plataformas, publicação GitHub/PyPI.
+**Commit 4b93554:** 13 skills criadas (parity #120-126, 128, 131):
+- `common/dev-team-protocol`, `common/caveman`
+- `product/interview`, `product/track-selection`, `product/prd-gate-checklist`
+- `scout/recon-playbook`, `scout/atlas-fluxos`
+- `architect/the-fool` (CC-BY-4.0, TLC@5f4930b)
+- `qa/verification-evidence`, `manager/board-metrics`, `planner/task-dependencies`, `data/data-modeling`
+- `skills/_catalog.json` — 10 skills TLC em quarentena (licença pendente)
+
+**Bugs encontrados no teste ao vivo (demanda `dem_93816e19b7fd`):**
+- BUG-A: product-agent escolheu trilha lean sem entrevistar o operador (SOUL fix + skill `track-selection` criada)
+- BUG-B: card de avaliação criado com `is_evaluation=false` (fix pendente no `service.py`)
+- BUG-C: trilha lean eliminou PRD+TRD — viola parity #39 (fix pendente: serviço deve exigir `prd` ou `summary` antes de avançar)
+- BUG-D: fase não tem rollback — `nusm_restart_phase` precisa ser adicionado ao manager (task no plano v1.0)
+
+**GitHub push:** repo criado; push de `.github/workflows/` pendente (precisa scope `workflow` no token — autorização em andamento).
+
+**Próximo passo:** concluir push (scope workflow) → rodar testes → escrever plano v1.0 formal com developer-agent.
 
 ---
 
