@@ -62,16 +62,6 @@ class TestRenderContainsCaveman(unittest.TestCase):
                     f"render('{agent}') must contain the caveman block"
                 )
 
-    def test_product_agent_has_caveman(self):
-        soul = render("product-agent")
-        block = caveman_block()
-        self.assertIn(block[:80], soul)
-
-    def test_developer_agent_has_caveman(self):
-        soul = render("developer-agent")
-        block = caveman_block()
-        self.assertIn(block[:80], soul)
-
     def test_caveman_block_at_end(self):
         """The caveman block should appear after the protocol section."""
         soul = render("product-agent")

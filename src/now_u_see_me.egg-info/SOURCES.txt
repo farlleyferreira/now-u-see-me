@@ -39,6 +39,7 @@ tests/test_board.py
 tests/test_claims.py
 tests/test_cli_mcp.py
 tests/test_context.py
+tests/test_delete.py
 tests/test_docs_export.py
 tests/test_flow.py
 tests/test_hermes_adapter.py
