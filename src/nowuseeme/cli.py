@@ -55,6 +55,11 @@ def _parser() -> argparse.ArgumentParser:
     sp.add_argument("--cwd")
     sp.add_argument("--consult", action="store_true", help="a read-only consultation (any agent, any phase)")
     sp.add_argument("--json", action="store_true")
+    sp = sub.add_parser("delete", help="delete a demand on a manager's execution of an operator order")
+    sp.add_argument("demand_id")
+    sp.add_argument("--order-message-id", type=int, required=True)
+    sp.add_argument("--actor", default="manager-agent")
+    sp.add_argument("--json", action="store_true")
     return p
 
 
@@ -244,6 +249,12 @@ def _run(args) -> int:
         text += "\n\n" + _state_footer(svc, args.demand)
         _out(args, res, text)
         return 0 if res["ok"] else 1
+    if args.cmd == "delete":
+        svc = open_service()
+        n = svc.delete({"demand_id": args.demand_id}, args.actor, args.order_message_id)
+        _out(args, {"demand_id": args.demand_id, "deleted_rows": n},
+             f"deleted demand {args.demand_id}: {n} rows removed")
+        return 0
     return 2
 
 

@@ -70,6 +70,10 @@ TOOLS = {
                               _obj(["demand_id"], demand_id=S)),
     "nusm_report": ("Compute the cycle report for a demand (numbers from the database).",
                     _obj(["demand_id"], demand_id=S)),
+    "nusm_delete": ("Delete a demand and all its data, on the manager's execution of an operator order. "
+                    "manager-agent only; requires the id of the operator message that ordered the deletion.",
+                    _obj(["demand_id", "actor", "order_message_id"],
+                         demand_id=S, actor=S, order_message_id=I)),
 }
 
 
@@ -130,6 +134,8 @@ def call(svc: Service, name: str, a: dict):
         return {"imported": notes, "exported": [str(f) for f in files]}
     if name == "nusm_report":
         return {"markdown": report.render_markdown(report.compute(svc.store, a["demand_id"]))}
+    if name == "nusm_delete":
+        return {"deleted_rows": svc.delete({"demand_id": a["demand_id"]}, a["actor"], a.get("order_message_id"))}
     raise KeyError(name)
 
 

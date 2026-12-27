@@ -64,7 +64,36 @@
 ## Operator decision — publication
 No GitHub/PyPI publication until the full v1.0 runs end to end. v0.1 exit criterion is now only the 5 real demands.
 
-## Pending — approved by the operator, to run in a new session
+## Update — itens 1, 2, 3 executados (2026-12-27)
+
+### Item 1 — 8 decisões corrigidas para by_proxy=1
+- Decisões dos 5 sites (8 total) atualizadas via `journal.commit(kind="decision", op="update",
+  set={"by_proxy":1})`. Verificado no banco: todas com by_proxy=1.
+- Mensagem `system` postada em cada uma das 5 demandas explicando a correção e citando o bug #10.
+- Bug #10 (causa raiz: servidor MCP de longa duração lê proxy_mode só ao iniciar) mantido em aberto.
+
+### Item 2 — 14 demandas de teste deletadas pelo manager-agent
+- Ferramenta `nusm_delete` adicionada ao MCP server e ao CLI (`nusm delete <id> --order-message-id <id>`).
+  10 testes em `tests/test_delete.py` (todos ok). 178 testes totais passando.
+- Ordem do operador gravada como mensagem de operador (message_id=186):
+  "As 14 demandas de teste no banco: só o manager apaga sob minha ordem".
+- Manager-agent executou 14 chamadas CLI `nusm delete … --order-message-id 186 --actor manager-agent`.
+  Resultado: 14/14 demandas deletadas; tabela `deletions` com 14 linhas (executed_by=manager-agent,
+  ordered_by_message=186). Banco: 0 demandas, 0 projetos associados.
+- Nota operacional: o gateway Hermes manteve instância MCP stale (18 ferramentas); CLI foi o caminho.
+  Caches de todos os perfis nusm-* atualizados para 19 ferramentas; nusm-manager re-registrado.
+
+### Item 3 — Teste de quedas simuladas (critério v0.1: zero perda de estado)
+- Script `spikes/crash_test.py` com 6 cenários, todos passando:
+  1. Journal escrito, crash antes do apply → recovered na reabertura do serviço.
+  2. Arquivo .tmp deixado pelo crash → ignorado sem corrupção.
+  3. Múltiplas entradas em sequência, crash antes de qualquer apply → todas recuperadas.
+  4. Idempotência: mesma chave reaplicada após crash → aplicada exatamente uma vez.
+  5. Entrada corrompida (sha256 inválido) → quarantenada; entrada boa adjacente aplicada.
+  6. Ciclo completo de serviço com crash → estado intacto no reinício.
+- Critério v0.1 "zero perda de estado em quedas simuladas" ✅ verificado.
+
+## ~~Pending~~ — CONCLUÍDO (2026-12-27)
 1. **Correct the 8 site decisions to by-proxy.** Demands (5-site exit test): dem_5d281a7c7b9d (bakery-landing),
    dem_41b75ee40faf (portfolio), dem_83a8a58c6885 (todo-app), dem_067eab75a9e2 (contact-form),
    dem_5bc67d986a07 (unit-converter). All their decisions were taken by the assistant but stored with by_proxy=0.

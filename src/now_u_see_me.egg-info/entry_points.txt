@@ -1,0 +1,2 @@
+[console_scripts]
+now-u-see-me = nowuseeme.cli:main
