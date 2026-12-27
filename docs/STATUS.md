@@ -3,6 +3,14 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
+## v0.x — Task 6 revisão corrigida (2026-12-27)
+- Sidebar com atualização segura de foco: a lista `#demand-list` só é reconstruída quando muda a assinatura (seleção, filtros, dados visíveis incl. `task_counts`/fase/status/projeto), preserva item focado e rolagem; `aria-live` saiu da lista e foi para um status oculto (`#sr-status`) que só anuncia mudanças significativas.
+- Acessibilidade: itens de demanda são `<button>` com filhos de frase (`<span>`), `aria-current="true"` no ativo; pills de status têm `aria-pressed` sincronizado.
+- pt-BR: `DOC_LABEL` cobre todos os kinds aceitos (`prd`, `prd_agent`, `trd`, `trd_agent`, `threat`, `threat_agent`, `atlas_rules`, `atlas_tech`, `summary`) com fallback legível; `AGENT_LABEL` inclui `file-edit`; decisão gravada como `Aprovado/Rejeitado pelo painel: Resumo vN. Motivo: ...` (sem `v?`, sem `no board`); recusas do serviço traduzidas no limite HTTP preservando `code` (`REFUSAL_MESSAGES`), com pré-condições verificadas antes de gravar a mensagem de operador; texto 401/erro usa "painel"; decisões por procuração exibem "em nome do operador".
+- Contagens: `board.demands().task_counts` conta cards não-épico (`level!='epic'`, igual ao kanban exibido), todas as colunas iniciadas em zero.
+- Layout/tema: `.d-title` com `overflow-wrap:anywhere`/`min-width:0`; cabeçalho com altura fixa `var(--header-h)` e sem quebra (sidebar sticky confiável); `--panel2` via `color-mix` sobre `--panel` (não colapsa em `--background`).
+- TDD RED: 18 testes em `tests/test_board.py` (failures=8 em 9,934 s). GREEN focado: 18 testes, OK. Suíte completa: `~/.local/bin/uv run python -m unittest discover -s tests -t .` → 223 testes em 17,189 s, OK. `node --check` no script inline: OK.
+
 ## v0.x — Task 6 concluída (2026-12-27)
 - Board em pt-BR: `board.html` com `lang="pt-BR"`, título, cabeçalho, estados de carregamento/vazio, fases, status, veredictos, atores, agentes/atividade, documentos, decisões/movimentos, conversa, dicas, placeholders, botões e mensagens de erro; `board.py` traduz erros JSON exibidos na UI e a mensagem de operador gravada por `decide()` (`Aprovado/Rejeitado no board: ... Motivo: ...`). Identificadores técnicos (`open`, chaves de fase, ids de agente, colunas) preservados na API, com mapas de exibição pt-BR no cliente.
 - Navegação: `<select id="demand">` substituído por sidebar fixa (`#sidebar`) com filtro de projeto (`#project-filter`), filtro de status em pills (`#status-filter`: Aberta/Pronta para merge/Cancelada) e lista rolável (`#demand-list`) com título, projeto, fase e contagem de tasks por coluna ao lado do título; seleção atual mantida quando visível, senão primeira visível ou estado vazio; refresh de 3 s mantido.

@@ -43,8 +43,9 @@ def demands(store: Store) -> list:
     for row in rows:
         d = dict(row)
         counts = {c: 0 for c in columns}
+        # Match the kanban: every non-epic card is displayed in its column.
         for r in store.conn.execute(
-                "SELECT column_name, count(*) n FROM cards WHERE demand_id=? AND level='task' "
+                "SELECT column_name, count(*) n FROM cards WHERE demand_id=? AND level!='epic' "
                 "GROUP BY column_name", (d["id"],)):
             counts[r["column_name"]] = r["n"]
         d["task_counts"] = counts
@@ -113,21 +114,47 @@ def demand_detail(store: Store, fl, demand_id: str) -> dict:
     return out
 
 
+# Board-facing pt-BR display for gates/documents (technical identifiers stay in the API).
+GATE_LABEL = {"prd": "PRD", "trd": "TRD", "summary": "Resumo"}
+
+# Service refusals reachable from a board decision, translated at the HTTP boundary only.
+REFUSAL_MESSAGES = {
+    "unknown_demand": "demanda não encontrada",
+    "wrong_phase": "a demanda não está no portão informado",
+    "invalid": "dados inválidos para a decisão",
+    "reason_missing": "explique o motivo da rejeição para o agente poder corrigir",
+    "document_missing": "ainda não há documento neste portão para decidir",
+    "not_operator": "somente o operador decide os portões",
+    "message_used": "essa mensagem de operador já embasou outra decisão",
+    "not_an_approval": "a mensagem do operador não diz que aprova; pergunte a ele explicitamente",
+    "condition_missing": "aprovação com condição precisa do texto da condição",
+    "conflict": "outra gravação chegou antes; recarregue e tente de novo",
+    "busy": "banco ocupado; a gravação foi registrada no diário e será aplicada depois",
+}
+
+
+def refusal_message(exc: Refused) -> str:
+    return REFUSAL_MESSAGES.get(exc.code, "a decisão foi recusada")
+
+
 def decide(svc: Service, demand_id: str, gate: str, verdict: str, reason: str | None) -> str:
     """A board click is the operator's decision: it is recorded as an operator message, then decided on it."""
     if verdict not in ("approved", "rejected"):
         raise Refused("invalid", "o veredito deve ser aprovado ou rejeitado")
-    if verdict == "rejected" and not (reason or "").strip():
+    reason_text = reason.strip() if isinstance(reason, str) else ("" if reason is None else str(reason).strip())
+    if verdict == "rejected" and not reason_text:
         raise Refused("reason_missing", "explique o motivo da rejeição para o agente poder corrigir")
     d = svc._demand(demand_id)
-    doc = svc.latest_document(demand_id, svc.flow.gate_documents.get(gate, gate))
-    version = doc["version"] if doc else "?"
-    word = "Aprovado" if verdict == "approved" else "Rejeitado"
-    text = f"{word} no board: {gate.upper()} v{version}." + (f" Motivo: {reason.strip()}" if reason else "")
-    if d["phase"] != _phase_of_gate(svc.flow, gate):
+    if gate not in svc.flow.gate_documents or d["phase"] != _phase_of_gate(svc.flow, gate):
         raise Refused("wrong_phase", f"a demanda está na fase {d['phase']}, não no portão {gate}")
+    doc = svc.latest_document(demand_id, svc.flow.gate_documents[gate])
+    if doc is None:
+        raise Refused("document_missing", f"ainda não há documento de {GATE_LABEL.get(gate, gate)} para decidir")
+    word = "Aprovado" if verdict == "approved" else "Rejeitado"
+    text = f"{word} pelo painel: {GATE_LABEL.get(gate, gate)} v{doc['version']}." + (
+        f" Motivo: {reason_text}" if reason_text else "")
     mid = svc.record_operator_message(text, session_id="board", demand_id=demand_id)
-    return svc.decide(demand_id, gate, verdict, "operator", message_id=mid, reason=reason or None)
+    return svc.decide(demand_id, gate, verdict, "operator", message_id=mid, reason=reason_text or None)
 
 
 def _phase_of_gate(fl, gate):
@@ -185,7 +212,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(303, b"", "text/plain", {
                     "Set-Cookie": f"{COOKIE}={self.token}; HttpOnly; SameSite=Strict; Path=/", "Location": "/"})
             if not self._authed():
-                return self._send(401, b"Abra o board com o link impresso por `now-u-see-me board`.",
+                return self._send(401, b"Abra o painel com o link impresso por `now-u-see-me board`.",
                                   "text/plain; charset=utf-8")
             page = resources.files("nowuseeme").joinpath("board.html").read_bytes()
             return self._send(200, page, "text/html; charset=utf-8")
@@ -236,7 +263,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                          body.get("reason"))
             return self._send(200, {"decision_id": dec})
         except Refused as exc:
-            return self._send(409, {"error": exc.reason, "code": exc.code})
+            return self._send(409, {"error": refusal_message(exc), "code": exc.code})
         finally:
             if store:
                 store.close()
@@ -311,7 +338,7 @@ def ensure(launcher_cmd: list | None = None, timeout: float = 15.0) -> str:
             except ValueError:
                 pass
         time.sleep(0.2)
-    raise RuntimeError("o board não iniciou; rode `now-u-see-me board --serve` para ver o motivo")
+    raise RuntimeError("o painel não iniciou; rode `now-u-see-me board --serve` para ver o motivo")
 
 
 def stop() -> bool:

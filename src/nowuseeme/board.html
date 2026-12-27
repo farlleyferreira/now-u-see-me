@@ -8,7 +8,7 @@
   :root {
     --bg: var(--background, #0f1115);
     --panel: var(--card, #171a21);
-    --panel2: var(--background, #1e222b);
+    --panel2: color-mix(in srgb, var(--foreground, #e6e8ee) 6%, var(--panel));
     --line: var(--border, #2a2f3a);
     --fg: var(--foreground, #e6e8ee);
     --muted: var(--muted-foreground, #8b93a7);
@@ -18,14 +18,15 @@
   }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
-  header { display:flex; align-items:center; gap:14px; padding:12px 20px; min-height:var(--header-h); border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:10; }
-  header h1 { font-size:16px; margin:0; letter-spacing:.3px; }
+  header { display:flex; align-items:center; gap:14px; padding:12px 20px; height:var(--header-h); min-height:var(--header-h); flex-wrap:nowrap; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:10; }
+  header h1 { font-size:16px; margin:0; letter-spacing:.3px; white-space:nowrap; }
   header h1 span { color:var(--link); }
   select, button, textarea { font:inherit; color:var(--fg); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
   button { cursor:pointer; }
   button.ok { background:var(--ok); border-color:var(--ok); color:#06130e; font-weight:600; }
   button.bad { background:transparent; border-color:var(--bad); color:var(--bad); font-weight:600; }
-  .live { margin-left:auto; color:var(--muted); font-size:12px; }
+  .live { margin-left:auto; color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--ok); margin-right:6px; vertical-align:middle; }
   .layout { display:grid; grid-template-columns:300px minmax(0,1fr); align-items:start; min-height:calc(100vh - var(--header-h)); }
   .sidebar { position:sticky; top:var(--header-h); height:calc(100vh - var(--header-h)); overflow:hidden; display:flex; flex-direction:column; gap:8px; padding:14px 12px; border-right:1px solid var(--line); background:var(--panel); }
@@ -40,8 +41,8 @@
   .demand-item { text-align:left; width:100%; display:flex; flex-direction:column; gap:4px; padding:8px 9px; border:1px solid var(--line); border-radius:9px; background:var(--panel2); color:var(--fg); }
   .demand-item:hover { border-color:var(--link); }
   .demand-item.active { border-color:var(--link); box-shadow:inset 3px 0 0 var(--link); }
-  .d-top { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; }
-  .d-title { font-weight:600; font-size:13px; }
+  .d-top { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; min-width:0; }
+  .d-title { font-weight:600; font-size:13px; overflow-wrap:anywhere; min-width:0; }
   .d-counts { display:inline-flex; flex-wrap:wrap; gap:3px; }
   .d-count { font-size:10px; color:var(--muted); border:1px solid var(--line); border-radius:5px; padding:0 4px; white-space:nowrap; }
   .d-count.has { color:var(--fg); border-color:var(--link); }
@@ -116,12 +117,13 @@
     <select id="project-filter"><option value="">Todos os projetos</option></select>
     <div class="field-label">Status</div>
     <div id="status-filter" class="pills" role="group" aria-label="Filtrar por status">
-      <button type="button" class="pill active" data-status="">Todos</button>
-      <button type="button" class="pill" data-status="open">Aberta</button>
-      <button type="button" class="pill" data-status="ready_for_merge">Pronta para merge</button>
-      <button type="button" class="pill" data-status="cancelled">Cancelada</button>
+      <button type="button" class="pill active" data-status="" aria-pressed="true">Todos</button>
+      <button type="button" class="pill" data-status="open" aria-pressed="false">Aberta</button>
+      <button type="button" class="pill" data-status="ready_for_merge" aria-pressed="false">Pronta para merge</button>
+      <button type="button" class="pill" data-status="cancelled" aria-pressed="false">Cancelada</button>
     </div>
-    <div id="demand-list" class="demand-list" aria-live="polite"></div>
+    <div id="demand-list" class="demand-list"></div>
+    <span id="sr-status" class="sr-only" role="status" aria-live="polite"></span>
   </aside>
   <main id="app"><div class="empty full">Carregando…</div></main>
 </div>
@@ -137,13 +139,16 @@ const VERDICT_LABEL = {approved:"Aprovado", rejected:"Rejeitado", approved_with_
 const AGENT_LABEL = {"product-agent":"Agente de produto", "scout-agent":"Agente de exploração",
   "architect-agent":"Agente de arquitetura", "planner-agent":"Agente de planejamento",
   "developer-agent":"Agente de desenvolvimento", "security-agent":"Agente de segurança", "qa-agent":"Agente de QA",
-  "manager-agent":"Agente gerente", "data-agent":"Agente de dados", "operator":"Você", "host":"Anfitrião"};
+  "manager-agent":"Agente gerente", "data-agent":"Agente de dados", "operator":"Você", "host":"Anfitrião",
+  "file-edit":"edição de arquivo"};
 const COLUMN_LABEL = {planned:"Planejado", dev:"Desenvolvimento", security:"Segurança", qa:"QA", validation:"Validação", done:"Concluído"};
 const COLUMN_SHORT = {planned:"PL", dev:"DEV", security:"SEG", qa:"QA", validation:"VAL", done:"OK"};
 const LEVEL_LABEL = {epic:"Épico", task:"Tarefa", subtask:"Subtarefa"};
 const SCORE_LABEL = {low:"baixo", medium:"médio", high:"alto"};
 const FIELD_LABEL = {complexity:"Complexidade", impact:"Impacto", risk:"Risco"};
-const DOC_LABEL = {prd:"PRD", trd:"TRD", summary:"Resumo", prd_agent:"PRD (agentes)", trd_agent:"TRD (agentes)"};
+const DOC_LABEL = {prd:"PRD", prd_agent:"PRD (agentes)", trd:"TRD", trd_agent:"TRD (agentes)",
+  threat:"Modelo de ameaças", threat_agent:"Modelo de ameaças (agentes)",
+  atlas_rules:"Regras do Atlas", atlas_tech:"Tecnologias do Atlas", summary:"Resumo"};
 const TRACK_LABEL = {standard:"padrão", reinforced:"reforçada", lean:"enxuta"};
 const KIND_LABEL = {message:"mensagem", consult:"consulta", intervention:"intervenção", handoff:"passagem", system:"sistema", operator:"operador"};
 const phaseLabel = (p) => PHASE_LABEL[p] || p;
@@ -151,7 +156,7 @@ const statusLabel = (s) => STATUS_LABEL[s] || s;
 const verdictLabel = (v) => VERDICT_LABEL[v] || v;
 const agentLabel = (a) => AGENT_LABEL[a] || a;
 const columnLabel = (c) => COLUMN_LABEL[c] || c;
-const docLabel = (k) => DOC_LABEL[k] || String(k).toUpperCase();
+const docLabel = (k) => DOC_LABEL[k] || (k ? String(k).replace(/[_-]+/g, " ").replace(/^./, c => c.toUpperCase()) : "Documento");
 const trackLabel = (t) => TRACK_LABEL[t] || t;
 const stateLabel = (s) => COLUMN_LABEL[s] || PHASE_LABEL[s] || s;
 let current = null, lastJson = "", openDoc = null, projectFilter = "", statusFilter = "";
@@ -174,12 +179,13 @@ function demandItem(d) {
   const counts = d.task_counts || {};
   const cols = Object.keys(counts);
   return el("button", {type:"button", class:"demand-item" + (d.id === current ? " active" : ""),
+      "data-id": d.id, "aria-current": d.id === current ? "true" : null,
       onclick: () => { current = d.id; lastJson = ""; refresh(); }},
-    el("div", {class:"d-top"},
+    el("span", {class:"d-top"},
       el("span", {class:"d-title"}, d.title),
       el("span", {class:"d-counts"}, cols.map(c => el("span", {class:"d-count" + (counts[c] ? " has" : ""),
         title: `${columnLabel(c)}: ${counts[c]}`}, `${COLUMN_SHORT[c] || c} ${counts[c]}`)))),
-    el("div", {class:"d-meta"},
+    el("span", {class:"d-meta"},
       el("span", {class:"d-project"}, d.project),
       el("span", {class:"d-phase"}, phaseLabel(d.phase)),
       el("span", {class:"d-status status-" + d.status}, statusLabel(d.status))));
@@ -202,9 +208,31 @@ async function loadDemands() {
   const count = $("#demand-count");
   if (count) count.textContent = `${visible.length} de ${demands.length}`;
   const list = $("#demand-list");
-  if (visible.length) list.replaceChildren(...visible.map(demandItem));
-  else list.replaceChildren(el("div", {class:"side-empty"},
-    demands.length ? "Nenhuma demanda com esses filtros." : "Nenhuma demanda ainda."));
+  const visibleData = visible.map(d => ({id: d.id, title: d.title, project: d.project, phase: d.phase,
+    status: d.status, task_counts: d.task_counts || {}}));
+  const listKey = JSON.stringify([current, projectFilter, statusFilter, demands.length, visibleData]);
+  if (list.dataset.key !== listKey) {
+    const activeInList = document.activeElement && list.contains(document.activeElement);
+    const focusedId = activeInList ? document.activeElement.dataset.id : null;
+    const scrollTop = list.scrollTop;
+    if (visible.length) list.replaceChildren(...visible.map(demandItem));
+    else list.replaceChildren(el("div", {class:"side-empty"},
+      demands.length ? "Nenhuma demanda com esses filtros." : "Nenhuma demanda ainda."));
+    list.dataset.key = listKey;
+    list.scrollTop = scrollTop;
+    if (focusedId) {
+      const again = Array.from(list.querySelectorAll("button[data-id]")).find(b => b.dataset.id === focusedId);
+      if (again) again.focus();
+    }
+  }
+  const sr = $("#sr-status");
+  if (sr) {
+    const selectedDemand = visible.find(d => d.id === current);
+    const msg = selectedDemand
+      ? `${visible.length} de ${demands.length} demandas visíveis. Selecionada: ${selectedDemand.title} — ${phaseLabel(selectedDemand.phase)}, ${statusLabel(selectedDemand.status)}.`
+      : (demands.length ? "Nenhuma demanda com os filtros atuais." : "Nenhuma demanda ainda.");
+    if (sr.textContent !== msg) sr.textContent = msg;
+  }
   if (!demands.length) {
     $("#app").replaceChildren(el("div", {class:"empty full"}, "Nenhuma demanda ainda. Digite /now-u-see-me <seu pedido> no Hermes."));
   } else if (!visible.length) {
@@ -243,8 +271,8 @@ function render(d) {
 }
 function renderGate(d) {
   const g = d.gate, box = el("section", {class:"panel gate full"});
-  box.append(el("h2", {}, "Aguardando sua decisão — " + docLabel(g.gate).toUpperCase()));
-  if (!g.document) { box.append(el("div", {class:"muted"}, "O documento de " + docLabel(g.gate).toUpperCase() + " ainda está sendo escrito pelos agentes.")); return box; }
+  box.append(el("h2", {}, "Aguardando sua decisão — " + docLabel(g.gate)));
+  if (!g.document) { box.append(el("div", {class:"muted"}, "O documento de " + docLabel(g.gate) + " ainda está sendo escrito pelos agentes.")); return box; }
   if (g.decided) { box.append(el("div", {}, `Você decidiu v${g.document.version}: ${verdictLabel(g.verdict)}. A equipe continua quando a sessão do chat for retomada.`)); return box; }
   box.append(el("div", {class:"meta", style:"margin-bottom:8px"}, `versão ${g.document.version} · por ${agentLabel(g.document.author)} · ${when(g.document.created_at)}`),
              el("div", {class:"doc"}, g.document.content));
@@ -299,8 +327,8 @@ function renderDocs(d) {
   return box;
 }
 function renderHistory(d) {
-  const rows = d.decisions.map(x => el("tr", {}, el("td", {}, when(x.created_at)), el("td", {}, docLabel(x.gate).toUpperCase() + " v" + (x.doc_version ?? "?")),
-    el("td", {}, verdictLabel(x.verdict)), el("td", {}, x.by_proxy ? "assistente (por procuração)" : "você"), el("td", {}, x.reason || x.condition || "")));
+  const rows = d.decisions.map(x => el("tr", {}, el("td", {}, when(x.created_at)), el("td", {}, docLabel(x.gate) + " v" + (x.doc_version ?? "?")),
+    el("td", {}, verdictLabel(x.verdict)), el("td", {}, x.by_proxy ? "em nome do operador" : "você"), el("td", {}, x.reason || x.condition || "")));
   const tr = d.transitions.slice(0, 15).map(x => el("tr", {}, el("td", {}, when(x.created_at)), el("td", {}, x.card_id || "demanda"),
     el("td", {}, (x.from_state ? stateLabel(x.from_state) : "—") + " → " + stateLabel(x.to_state)), el("td", {}, agentLabel(x.actor)), el("td", {}, x.reason || "")));
   return el("section", {class:"panel"}, el("h2", {}, "Decisões e movimentos"),
@@ -317,7 +345,11 @@ $("#project-filter").addEventListener("change", (e) => { projectFilter = e.targe
 $("#status-filter").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-status]"); if (!btn) return;
   statusFilter = btn.dataset.status;
-  for (const b of document.querySelectorAll("#status-filter .pill")) b.classList.toggle("active", b === btn);
+  for (const b of document.querySelectorAll("#status-filter .pill")) {
+    const active = b === btn;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", active ? "true" : "false");
+  }
   lastJson = ""; refresh();
 });
 refresh(); setInterval(refresh, 3000);

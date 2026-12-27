@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -119,6 +120,8 @@ class BoardTest(TempHome):
                                   impact="low", risk="low", justification="index.html")
         self.svc.create_card(self.did, "subtask", "A subtask", parent_id=t1)
         self.store.conn.execute("UPDATE cards SET column_name='dev' WHERE id=?", (t2,))
+        # The epic is not a kanban column card: the sidebar must not count it.
+        self.store.conn.execute("UPDATE cards SET column_name='security' WHERE id=?", (epic,))
         code, body = self.req("/api/demands")
         self.assertEqual(code, 200)
         d = body["demands"][0]
@@ -126,10 +129,11 @@ class BoardTest(TempHome):
                       "messages", "last_activity"):
             self.assertIn(field, d)
         self.assertEqual(set(d["task_counts"]), set(flow.load().card_columns))
-        self.assertEqual(d["task_counts"]["planned"], 1)
+        self.assertEqual(d["task_counts"]["planned"], 2)  # task one + subtask
         self.assertEqual(d["task_counts"]["dev"], 1)
+        self.assertEqual(d["task_counts"]["security"], 0)  # epic-only column stays zero
         self.assertEqual(d["task_counts"]["done"], 0)
-        self.assertEqual(sum(d["task_counts"].values()), 2)
+        self.assertEqual(sum(d["task_counts"].values()), 3)
 
     def test_page_is_pt_br_with_sidebar_filters_instead_of_select(self):
         page = self.page()
@@ -160,8 +164,10 @@ class BoardTest(TempHome):
         row = self.store.conn.execute(
             "SELECT text FROM messages WHERE demand_id=? AND session_id='board' ORDER BY id DESC LIMIT 1",
             (self.did,)).fetchone()
-        self.assertIn("Aprovado no board: SUMMARY v1", row["text"])
-        self.assertNotIn("Approved on the board", row["text"])
+        self.assertEqual(row["text"], "Aprovado pelo painel: Resumo v1.")
+        self.assertNotIn("SUMMARY", row["text"])
+        self.assertNotIn("no board", row["text"])
+        self.assertNotIn("v?", row["text"])
 
     def test_reject_decision_records_pt_br_reason_explanation(self):
         self.to_summary_gate()
@@ -171,7 +177,7 @@ class BoardTest(TempHome):
         row = self.store.conn.execute(
             "SELECT text FROM messages WHERE demand_id=? AND session_id='board' ORDER BY id DESC LIMIT 1",
             (self.did,)).fetchone()
-        self.assertIn("Rejeitado no board: SUMMARY v1. Motivo: ajuste o texto", row["text"])
+        self.assertEqual(row["text"], "Rejeitado pelo painel: Resumo v1. Motivo: ajuste o texto")
 
     def test_backend_errors_are_pt_br(self):
         code, body = self.req("/api/demand/nao-existe")
@@ -186,4 +192,75 @@ class BoardTest(TempHome):
             self.fail("expected 401")
         except urllib.error.HTTPError as e:
             text = e.read().decode("utf-8")
-            self.assertIn("Abra o board", text)
+            self.assertIn("Abra o painel", text)
+
+    def test_page_has_complete_pt_br_document_and_author_labels(self):
+        page = self.page()
+        doc_match = re.search(r"const DOC_LABEL = \{(.*?)\};", page, re.S)
+        agent_match = re.search(r"const AGENT_LABEL = \{(.*?)\};", page, re.S)
+        self.assertTrue(doc_match, "DOC_LABEL map not found")
+        self.assertTrue(agent_match, "AGENT_LABEL map not found")
+        doc_block = doc_match.group(1) if doc_match else ""
+        for kind in ("prd", "prd_agent", "trd", "trd_agent", "threat", "threat_agent",
+                     "atlas_rules", "atlas_tech", "summary"):
+            self.assertIn(f"{kind}:", doc_block, f"DOC_LABEL is missing {kind}")
+        agent_block = agent_match.group(1) if agent_match else ""
+        self.assertIn('"file-edit":"edição de arquivo"', agent_block)
+        for label in ("PRD (agentes)", "TRD (agentes)", "Modelo de ameaças", "Modelo de ameaças (agentes)",
+                      "Regras do Atlas", "Tecnologias do Atlas", "Resumo"):
+            self.assertIn(label, doc_block)
+        self.assertNotIn("DOC_LABEL[k] || String(k).toUpperCase()", page)
+        self.assertIn("em nome do operador", page)
+        self.assertNotIn("assistente (por procuração)", page)
+
+    def test_page_has_focus_safe_sidebar_and_accessible_controls(self):
+        page = self.page()
+        self.assertNotIn('id="demand-list" class="demand-list" aria-live', page)
+        self.assertIn('id="sr-status"', page)
+        self.assertIn("aria-live=\"polite\"", page)
+        self.assertIn("aria-current", page)
+        self.assertIn('"aria-current": d.id === current ? "true" : null', page)
+        for status in ("", "open", "ready_for_merge", "cancelled"):
+            self.assertIn(f'data-status="{status}"', page)
+        self.assertIn("aria-pressed", page)
+        self.assertIn("if (list.dataset.key !== listKey)", page)
+        self.assertIn("list.dataset.key = listKey", page)
+        self.assertIn('el("span", {class:"d-top"}', page)
+        self.assertIn('el("span", {class:"d-meta"}', page)
+        self.assertNotIn('el("div", {class:"d-top"}', page)
+        self.assertNotIn('el("div", {class:"d-meta"}', page)
+
+    def test_layout_theme_and_refusal_mapping(self):
+        page = self.page()
+        compact = page.replace(" ", "")
+        self.assertIn("overflow-wrap:anywhere", compact)
+        self.assertIn("min-width:0", compact)
+        self.assertIn("height:var(--header-h)", compact)
+        self.assertIn("white-space:nowrap", compact)
+        self.assertNotIn("--panel2:var(--background", compact)
+
+    def test_refusals_leak_no_english_and_do_not_record_message(self):
+        code, body = self.req("/api/decide", {"demand_id": "dem_nao_existe", "gate": "summary",
+                                              "verdict": "approved"})
+        self.assertEqual(code, 409)
+        self.assertEqual(body["code"], "unknown_demand")
+        self.assertIn("demanda não encontrada", body["error"])
+        self.assertNotIn("no demand", body["error"])
+
+        # Advance to summary_review without writing the summary document: precondition must fail
+        # before record_operator_message, leaving no orphan board message.
+        self.svc.set_track(self.did, "lean", "product-agent", "copy change", set())
+        self.svc.advance_phase(self.did, "product-agent")
+        code, body = self.req("/api/decide", {"demand_id": self.did, "gate": "summary",
+                                              "verdict": "approved"})
+        self.assertEqual(code, 409)
+        self.assertEqual(body["code"], "document_missing")
+        self.assertIn("documento", body["error"])
+        self.assertNotIn("no summary document", body["error"])
+        n = self.store.conn.execute(
+            "SELECT count(*) FROM messages WHERE demand_id=? AND session_id='board'", (self.did,)).fetchone()[0]
+        self.assertEqual(n, 0)
+        for code in ("unknown_demand", "wrong_phase", "invalid", "document_missing", "not_operator",
+                     "message_used", "not_an_approval", "condition_missing"):
+            self.assertIn(code, board.REFUSAL_MESSAGES)
+            self.assertTrue(board.REFUSAL_MESSAGES[code].strip())
