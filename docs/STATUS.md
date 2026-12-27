@@ -60,3 +60,6 @@
 - Verified end to end through the real host (demand dem_57c95c11f963): interview → summary approved in chat →
   dev → security → qa → product validation → done → ready_for_merge → manager report; main untouched.
 - 167 tests OK.
+
+## Operator decision — publication
+No GitHub/PyPI publication until the full v1.0 runs end to end. v0.1 exit criterion is now only the 5 real demands.

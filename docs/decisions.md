@@ -10,3 +10,7 @@ Formato: data · decisão · motivo · onde se aplica. O operador pode reverter 
 - 2026-12-26 · Identidade do agente nos hooks vem do cabeçalho do primeiro prompt (`demand_id/card_id/project_root/your_name`), gravada na tabela `sessions` · o Hermes entrega aos hooks um ambiente filtrado (sem NUSM_AGENT) · `hook.py`.
 - 2026-12-26 · Rodada agendada `nowuseeme-autonomo` mantida pausada · uma rodada paralela interferiu no ambiente (banco temporário); trabalho segue nesta sessão.
 - 2026-12-26 · Dados de teste de fumaça apagados do banco real antes do uso (eram artefatos do assistente, não dados do operador).
+
+## 2026-12-26 — Publication deferred to v1.0 (operator decision)
+GitHub and PyPI publication is skipped for v0.1 and v0.x. The kit is published only when the whole v1.0 runs end to
+end (full parity matrix, doctor green, capability script passing on the three runtimes). Until then: local commits only.
