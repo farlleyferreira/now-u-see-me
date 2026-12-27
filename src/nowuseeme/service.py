@@ -205,6 +205,8 @@ class Service:
             if verdict in APPROVED and not _APPROVAL_WORDS.search(msg["text"] or ""):
                 raise Refused("not_an_approval",
                               "the operator's message does not say they approve; ask them explicitly")
+            if self.proxy_mode:
+                by_proxy = 1  # the "operator" at the keyboard is the assistant acting by proxy: say so in the data
         elif actor == "assistant-proxy" and self.proxy_mode:
             by_proxy = 1
         else:

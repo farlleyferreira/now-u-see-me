@@ -150,3 +150,17 @@ class ManagerAfterCloseTest(TempHome):
         with self.assertRaises(Refused):
             svc.check_turn(did, "product-agent")
         store.close()
+
+
+class ProxyModeTest(TempHome):
+    def test_operator_decisions_are_marked_by_proxy_in_proxy_mode(self):
+        store = Store(paths.db_path())
+        svc = Service(store, flow.load(), proxy_mode=True)
+        did = svc.open_demand(svc.register_project("p", str(self.home)), "t", "operator")
+        svc.set_track(did, "lean", "product-agent", "x", set())
+        svc.advance_phase(did, "product-agent")
+        svc.save_document(did, "summary", "# s", "product-agent")
+        mid = svc.record_operator_message("aprovo", "s", did)
+        svc.decide(did, "summary", "approved", "operator", mid)
+        self.assertEqual(store.conn.execute("SELECT by_proxy FROM decisions").fetchone()[0], 1)
+        store.close()
