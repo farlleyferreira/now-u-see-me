@@ -52,6 +52,15 @@ class BoardTest(TempHome):
         self.svc.advance_phase(self.did, "product-agent")
         self.svc.save_document(self.did, "summary", "# Summary\nRename Login to Sign in.", "product-agent")
 
+    def to_prd_gate(self):
+        self.svc.set_track(self.did, "standard", "product-agent", "new feature", set())
+        self.svc.advance_phase(self.did, "product-agent")  # interview -> prd_review
+
+    def to_trd_gate(self):
+        self.svc.set_track(self.did, "standard", "product-agent", "new feature", set())
+        self.store.conn.execute("UPDATE demands SET phase='trd_review' WHERE id=?", (self.did,))
+        self.store.conn.commit()
+
     def test_requires_token(self):
         self.assertEqual(self.req("/api/demands", token=False)[0], 401)
 
@@ -101,6 +110,83 @@ class BoardTest(TempHome):
 
     def test_board_cannot_move_cards(self):
         self.assertEqual(self.req("/api/move", {"card": "x", "to": "done"})[0], 404)
+
+    def test_gate_with_only_agent_mirror_flags_human_missing_and_hides_mirror(self):
+        self.to_prd_gate()
+        self.svc.save_document(self.did, "prd_agent", "AGENT MIRROR PRD ONLY CONTENT", "product-agent")
+        code, d = self.req(f"/api/demand/{self.did}")
+        self.assertEqual(code, 200)
+        gate = d["gate"]
+        self.assertEqual(gate["gate"], "prd")
+        self.assertIsNone(gate["document"])
+        self.assertTrue(gate["human_missing"])
+        self.assertTrue(gate["agent_mirror_available"])
+        self.assertTrue(gate["only_mirror"])
+        self.assertNotIn("AGENT MIRROR PRD ONLY CONTENT", json.dumps(gate, ensure_ascii=False))
+
+    def test_gate_prefers_latest_human_prd_over_newer_agent_mirror(self):
+        self.to_prd_gate()
+        self.svc.save_document(self.did, "prd", "HUMAN PRD VERSION ONE", "product-agent")
+        self.svc.save_document(self.did, "prd", "HUMAN PRD VERSION TWO", "product-agent")
+        self.svc.save_document(self.did, "prd_agent", "AGENT MIRROR VERSION ONE", "product-agent")
+        self.svc.save_document(self.did, "prd_agent", "AGENT MIRROR VERSION TWO", "product-agent")
+        self.store.conn.execute(
+            "UPDATE documents SET created_at=created_at+100 WHERE demand_id=? AND kind='prd_agent'", (self.did,))
+        self.store.conn.commit()
+        code, d = self.req(f"/api/demand/{self.did}")
+        self.assertEqual(code, 200)
+        gate = d["gate"]
+        self.assertFalse(gate["human_missing"])
+        self.assertFalse(gate["only_mirror"])
+        self.assertEqual(gate["document"]["version"], 2)
+        self.assertEqual(gate["document"]["content"], "HUMAN PRD VERSION TWO")
+        self.assertNotIn("AGENT MIRROR", json.dumps(gate, ensure_ascii=False))
+
+    def test_gate_prefers_latest_human_trd_over_newer_agent_mirror(self):
+        self.to_trd_gate()
+        self.svc.save_document(self.did, "trd", "HUMAN TRD VERSION ONE", "architect-agent")
+        self.svc.save_document(self.did, "trd", "HUMAN TRD VERSION TWO", "architect-agent")
+        self.svc.save_document(self.did, "trd_agent", "AGENT TRD MIRROR", "architect-agent")
+        self.store.conn.execute(
+            "UPDATE documents SET created_at=created_at+100 WHERE demand_id=? AND kind='trd_agent'", (self.did,))
+        self.store.conn.commit()
+        code, d = self.req(f"/api/demand/{self.did}")
+        self.assertEqual(code, 200)
+        gate = d["gate"]
+        self.assertEqual(gate["gate"], "trd")
+        self.assertEqual(gate["document"]["version"], 2)
+        self.assertEqual(gate["document"]["content"], "HUMAN TRD VERSION TWO")
+        self.assertNotIn("AGENT TRD MIRROR", json.dumps(gate, ensure_ascii=False))
+
+    def test_gate_with_only_trd_mirror_marks_human_missing(self):
+        self.to_trd_gate()
+        self.svc.save_document(self.did, "trd_agent", "AGENT TRD MIRROR ONLY", "architect-agent")
+        code, d = self.req(f"/api/demand/{self.did}")
+        self.assertEqual(code, 200)
+        gate = d["gate"]
+        self.assertIsNone(gate["document"])
+        self.assertTrue(gate["human_missing"])
+        self.assertTrue(gate["agent_mirror_available"])
+        self.assertTrue(gate["only_mirror"])
+        self.assertNotIn("AGENT TRD MIRROR ONLY", json.dumps(gate, ensure_ascii=False))
+
+    def test_decide_refuses_document_missing_when_only_mirror_exists_and_records_no_message(self):
+        self.to_prd_gate()
+        self.svc.save_document(self.did, "prd_agent", "AGENT MIRROR ONLY", "product-agent")
+        code, res = self.req("/api/decide", {"demand_id": self.did, "gate": "prd", "verdict": "approved"})
+        self.assertEqual((code, res.get("code")), (409, "document_missing"))
+        self.assertIn("documento", res["error"])
+        n = self.store.conn.execute(
+            "SELECT count(*) FROM messages WHERE demand_id=? AND session_id='board'", (self.did,)).fetchone()[0]
+        self.assertEqual(n, 0)
+
+    def test_page_warns_human_version_missing_and_mirror_not_used_for_approval(self):
+        page = self.page()
+        self.assertIn("versão humana", page)
+        self.assertIn("espelho do agente", page)
+        self.assertIn("não é usado nem exibido para aprovação", page)
+        self.assertIn("human_missing", page)
+        self.assertIn("only_mirror", page)
 
     def test_decide_function_refuses_unknown_verdict(self):
         self.to_summary_gate()

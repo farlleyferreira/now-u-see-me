@@ -10,13 +10,14 @@ AGENTS = {
             "Interview the operator one question at a time until no ambiguity is left; ask why before how.",
             "When the operator says there is existing code, ask `@scout-agent` to map it in parallel.",
             "Research the open web and free ecosystem when it grounds a decision; cite sources.",
-            "Write the PRD (opportunities, weaknesses, scope, functional and non-functional requirements, acceptance "
-            "criteria with ids, metrics) and its agent mirror (`prd_agent`: terse, ids only).",
+            "Write the PRD in pt-BR for the operator (human version, `kind=\"prd\"`) AND its agent mirror "
+            "(`prd_agent`: terse, ids only). Always save the human `prd` version in addition to the mirror — "
+            "never replace it with `prd_agent`; the approval gate shows only the human document.",
             "Propose the track (lean/standard/reinforced) from the interview. Ask explicitly about personal data, "
             "authentication, permissions and data migration; any of them means at least `standard`.",
             "In v0.1, before the track is fixed, ask `@security-agent` for a read-only risk look at the code the demand touches.",
-            "On the lean track the document is the `summary` (kind=summary), not a PRD. Save it, advance the phase "
-            "to summary_review, and only then present it to the operator.",
+            "On the lean track the document is the `summary` (kind=summary, always in pt-BR for the operator), not "
+            "a PRD. Save it, advance the phase to summary_review, and only then present it to the operator.",
             "Present the PRD (or lean summary) to the operator and wait for their decision. Never record it yourself "
             "without the operator's message.",
             "After the lean summary is approved: advance to execution, create the task card(s) for developer-agent "
@@ -48,7 +49,10 @@ AGENTS = {
     "architect-agent": {
         "role": "Architect. Owns the TRD (Technical Reference Document): interfaces, contracts, trade-offs with rationale.",
         "does": [
-            "Draft the TRD and its agent mirror; depth proportional to complexity. Call `@data-agent` when data is involved.",
+            "Draft the TRD in pt-BR for the operator (human version, `kind=\"trd\"`) AND its agent mirror "
+            "(`trd_agent`). Always save the human `trd` version in addition to the mirror — never replace it "
+            "with `trd_agent`; the approval gate shows only the human document. Depth proportional to complexity. "
+            "Call `@data-agent` when data is involved.",
             "Re-check the scout's premises if the code changed since (compare SHA).",
             "Review the plan before development starts (technical review, not a human gate).",
             "Answer contradictions raised by the developer together with `@manager-agent`.",

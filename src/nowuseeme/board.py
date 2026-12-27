@@ -57,15 +57,22 @@ def pending_gate(store: Store, fl, d) -> dict | None:
     gate = fl.gate_for(d["phase"])
     if not gate or d["status"] != "open":
         return None
-    kind = fl.gate_documents[gate]
+    kind = fl.gate_documents[gate]  # human kinds only: prd, trd, summary (never *_agent mirrors)
+    mirror_kind = kind + "_agent"
+    mirror = store.conn.execute("SELECT 1 FROM documents WHERE demand_id=? AND kind=? LIMIT 1",
+                                (d["id"], mirror_kind)).fetchone()
+    mirror_available = mirror is not None
     doc = store.conn.execute("SELECT version, content, author, created_at FROM documents WHERE demand_id=? AND kind=? "
                              "ORDER BY version DESC LIMIT 1", (d["id"], kind)).fetchone()
     if doc is None:
-        return {"gate": gate, "document": None}
+        return {"gate": gate, "document": None, "human_missing": True,
+                "agent_mirror_available": mirror_available, "only_mirror": mirror_available}
     dec = store.conn.execute("SELECT verdict, doc_version FROM decisions WHERE demand_id=? AND gate=? "
                              "ORDER BY created_at DESC LIMIT 1", (d["id"], gate)).fetchone()
     decided = dec is not None and dec["doc_version"] == doc["version"]
-    return {"gate": gate, "document": dict(doc), "decided": decided, "verdict": dec["verdict"] if (decided and dec) else None}
+    return {"gate": gate, "document": dict(doc), "human_missing": False,
+            "agent_mirror_available": mirror_available, "only_mirror": False,
+            "decided": decided, "verdict": dec["verdict"] if (decided and dec) else None}
 
 
 def demand_detail(store: Store, fl, demand_id: str) -> dict:

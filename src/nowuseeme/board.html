@@ -272,7 +272,20 @@ function render(d) {
 function renderGate(d) {
   const g = d.gate, box = el("section", {class:"panel gate full"});
   box.append(el("h2", {}, "Aguardando sua decisão — " + docLabel(g.gate)));
-  if (!g.document) { box.append(el("div", {class:"muted"}, "O documento de " + docLabel(g.gate) + " ainda está sendo escrito pelos agentes.")); return box; }
+  if (!g.document) {
+    const label = docLabel(g.gate);
+    if (g.human_missing) {
+      box.append(el("div", {class:"muted", "data-gate-warning":"human_missing"},
+        `O agente ainda não gerou a versão humana do ${label} em pt-BR para o operador. O documento espelho do agente não é usado nem exibido para aprovação.`));
+      if (g.agent_mirror_available || g.only_mirror) {
+        box.append(el("div", {class:"muted", style:"font-size:12px;margin-top:6px", "data-gate-warning":"agent_mirror_only"},
+          "Há apenas a versão para agentes (espelho); ela não é exibida para aprovação."));
+      }
+    } else {
+      box.append(el("div", {class:"muted"}, "O documento de " + label + " ainda está sendo escrito pelos agentes."));
+    }
+    return box;
+  }
   if (g.decided) { box.append(el("div", {}, `Você decidiu v${g.document.version}: ${verdictLabel(g.verdict)}. A equipe continua quando a sessão do chat for retomada.`)); return box; }
   box.append(el("div", {class:"meta", style:"margin-bottom:8px"}, `versão ${g.document.version} · por ${agentLabel(g.document.author)} · ${when(g.document.created_at)}`),
              el("div", {class:"doc"}, g.document.content));

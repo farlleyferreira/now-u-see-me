@@ -93,6 +93,34 @@ class TestLifecycleInstructions(unittest.TestCase):
         self.assertIn("evaluation_required", text)
         self.assertIn("project.cards", text)
 
+    def test_product_and_architect_souls_always_save_human_pt_br_version_plus_mirror(self):
+        product = render("product-agent")
+        self.assertIn("pt-BR", product)
+        self.assertIn('`kind="prd"`', product)
+        self.assertIn("prd_agent", product)
+        self.assertIn("in addition", product)
+        self.assertIn("never replace", product)
+        self.assertIn("approval gate shows only the human document", product)
+        self.assertIn("summary", product)
+        self.assertIn("pt-BR for the operator", product)
+
+        architect = render("architect-agent")
+        self.assertIn("pt-BR", architect)
+        self.assertIn('`kind="trd"`', architect)
+        self.assertIn("trd_agent", architect)
+        self.assertIn("in addition", architect)
+        self.assertIn("never replace", architect)
+        self.assertIn("approval gate shows only the human document", architect)
+
+    def test_protocol_says_gates_read_human_kinds_and_mirrors_are_not_for_approval(self):
+        text = protocol()
+        self.assertIn("Human-facing documents (`prd`, `trd`, `summary`) are always in pt-BR", text)
+        self.assertIn("Approval gates read only the human kinds (`prd`, `trd`, `summary`)", text)
+        self.assertIn("Agent mirrors are for agents", text)
+        self.assertIn("not shown for approval", text)
+        self.assertIn("in addition to the agent mirror", text)
+        self.assertIn("never replacing it", text)
+
 
 if __name__ == "__main__":
     unittest.main()

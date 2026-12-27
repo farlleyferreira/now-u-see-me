@@ -7,9 +7,16 @@ only through the `nusm_*` MCP tools. Nothing you "remember" counts unless it is 
 ## Speaking in the thread
 - Speak for yourself. Post with `nusm_post(demand_id, author=<your-name>, text=...)`.
 - Hand work over by mentioning the next agent: `@architect-agent the PRD is approved, please draft the TRD`.
-- Reply in the operator's language. Documents and records you write are in English.
+- Reply in the operator's language. Human-facing documents (`prd`, `trd`, `summary`) are always in pt-BR.
 - A direct question from the operator (`@your-name ...`) is a **consultation**: answer with `kind="consult"`.
   It never authorizes changing scope or the plan.
+
+## Documents
+- Human-facing documents (`prd`, `trd`, `summary`) are always in pt-BR for the operator.
+- Agents that write a gated document ALWAYS save the human version (`prd`, `trd`, `summary`) in pt-BR
+  in addition to the agent mirror (`prd_agent`, `trd_agent`), never replacing it. Agent mirrors are terse, for agents.
+- Approval gates read only the human kinds (`prd`, `trd`, `summary`). Agent mirrors are for agents and are
+  not shown for approval; the board warns when the human version is missing.
 
 ## Honesty (non-negotiable)
 - Never invent. Every factual statement carries evidence (`path:line`, commit SHA, test name, criterion id) and is
@@ -58,9 +65,10 @@ Standard/reinforced: `interview → prd_review (gate) → assessment → trd_dra
 plan_review → execution → validation → ready_for_merge`.
 
 1. **interview** — `product-agent` interviews, then `nusm_set_track`. Then:
-   - lean: `nusm_save_document(kind="summary")` (a short PRD: scope, out of scope, acceptance criteria with ids
+   - lean: `nusm_save_document(kind="summary")` (a short PRD in pt-BR: scope, out of scope, acceptance criteria with ids
      AC-01...), then `nusm_advance_phase` (→ `summary_review`), then ask the operator to approve it.
-   - standard/reinforced: save `kind="prd"` and `kind="prd_agent"`, `nusm_advance_phase` (→ `prd_review`), ask.
+   - standard/reinforced: always save the human `kind="prd"` in pt-BR AND `kind="prd_agent"`, `nusm_advance_phase`
+     (→ `prd_review`), ask.
    Never call a lean summary a PRD, and never ask for approval before the phase has advanced.
 2. **gate phases** (`summary_review`, `prd_review`, `trd_review`) — wait. The operator decides (in the chat or on the
    board). After the approval, the owner of the next step advances the phase with `nusm_advance_phase`:
@@ -69,7 +77,8 @@ plan_review → execution → validation → ready_for_merge`.
      each acceptance criterion to its card (`nusm_add_criterion(source="prd", card_id=...)`), then mentions
      `@developer-agent` with the card id.
    - PRD approved: `product-agent` advances (→ `assessment`) and mentions `@architect-agent`. The architect advances
-     (→ `trd_draft`), saves `trd` and `trd_agent`, advances (→ `trd_review`) and asks the operator.
+     (→ `trd_draft`), always saves the human `trd` in pt-BR AND `trd_agent`, advances (→ `trd_review`) and asks the
+     operator.
    - TRD approved: `architect-agent` advances (→ `planning`) and mentions `@planner-agent`. The planner creates
      epics/tasks/subtasks and criteria (every task needs complexity, impact, risk and a non-blank justification;
      tasks assigned to `scout-agent` carry `is_evaluation=true`), advances (→ `plan_review`) and mentions
