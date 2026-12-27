@@ -6,6 +6,7 @@ import json
 import os
 import re
 import zlib
+from collections.abc import Callable
 
 from . import journal
 from .apply import ApplyError, TransientError
@@ -66,10 +67,25 @@ def _norm(text: str) -> str:
 
 
 class Service:
-    def __init__(self, store: Store, flow: Flow, proxy_mode: bool = False):
+    def __init__(self, store: Store, flow: Flow, proxy_mode: "Callable[[], bool] | bool" = False):
         self.store = store
         self.flow = flow
-        self.proxy_mode = proxy_mode
+        # Accept a bool (backward compat) or a zero-arg callable (live re-read at decision time).
+        if isinstance(proxy_mode, bool):
+            self._proxy_mode_fn: Callable[[], bool] = lambda v=proxy_mode: v
+        else:
+            self._proxy_mode_fn = proxy_mode
+
+    @property
+    def proxy_mode(self) -> bool:
+        return self._proxy_mode_fn()
+
+    @proxy_mode.setter
+    def proxy_mode(self, value: "Callable[[], bool] | bool") -> None:
+        if isinstance(value, bool):
+            self._proxy_mode_fn = lambda v=value: v
+        else:
+            self._proxy_mode_fn = value
 
     # ---- helpers -------------------------------------------------------------------------
     def _one(self, sql, args=()):

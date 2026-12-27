@@ -217,6 +217,35 @@ class CardTest(ServiceBase):
         self.assertEqual(self.svc.read_evidence(small), b"ok")
 
 
+class ProxyModeDecisionTimeRegressionTest(ServiceBase):
+    """Regression: proxy_mode must be re-read at decide(), not captured at Service init."""
+
+    def test_proxy_mode_read_at_decision_time(self):
+        proxy_state = [False]
+        svc = Service(self.store, flow.load(), proxy_mode=lambda: proxy_state[0])
+
+        def _decide(session_id, demand_id):
+            svc.set_track(demand_id, "lean", actor="product-agent", reason="small", risk_flags=set())
+            svc.advance_phase(demand_id, actor="product-agent")
+            svc.save_document(demand_id, "summary", "# v1", author="product-agent")
+            mid = svc.record_operator_message("I approve", session_id=session_id, demand_id=demand_id)
+            svc.decide(demand_id, "summary", "approved", actor="operator", message_id=mid)
+            return self.store.conn.execute(
+                "SELECT by_proxy FROM decisions WHERE demand_id=?", (demand_id,)
+            ).fetchone()[0]
+
+        # Decision 1: proxy_state=False → by_proxy must be 0
+        did1 = svc.open_demand(self.pid, "Demand A", author="operator")
+        self.assertEqual(_decide("s1", did1), 0)
+
+        # Switch proxy_mode on without recreating the service
+        proxy_state[0] = True
+
+        # Decision 2: proxy_state=True → by_proxy must be 1
+        did2 = svc.open_demand(self.pid, "Demand B", author="operator")
+        self.assertEqual(_decide("s2", did2), 1)
+
+
 class DeleteTest(ServiceBase):
     def test_delete_requires_manager_and_operator_order(self):
         order = self.svc.record_operator_message("delete demand data", session_id="s1", demand_id=self.did)
