@@ -3,6 +3,11 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
+## v0.x — Task 9 concluída (2026-12-27)
+- `adapters/hermes.py`: `run_agent()` agora aceita `window: bool = False` e usa o helper `_window_flags(window)`: no Windows (`sys.platform == 'win32'`) o `subprocess.run()` recebe `creationflags=subprocess.CREATE_NO_WINDOW` (fallback `0x08000000`) por padrão, então nenhuma janela de console abre por task; com `window=True` ou em plataformas não-Windows nenhum `creationflags` é passado (comportamento inalterado). Flags de provider/model/source/cwd/consult preservadas.
+- `cli.py`: subcomando `run-agent` ganhou `--window` (ajuda pt-BR: "forçar janela de console visível no Windows, para depuração"), repassado como `window=args.window`; texto de ajuda atualizado para "background (no console window on Windows)". Visibilidade das sessões `nusm-*` pelo board inalterada.
+- TDD RED focado: 16 testes em `tests/test_hermes_adapter.py`, FAILED (failures=2, errors=1: `window` inexistente, `--window` inválido, `creationflags` ausente). GREEN focado: 16 testes em 0,381 s, OK. Suíte completa: `~/.local/bin/uv run python -m unittest discover -s tests -t .` → 244 testes em 20,412 s, OK (exit 0). Verificação visual manual da janela não é possível em subagente headless; coberto por testes que inspecionam os kwargs do runner.
+
 ## v0.x — Task 8 concluída (2026-12-27)
 - `board.pending_gate()` continua lendo somente os kinds humanos (`fl.gate_documents[gate]`: `prd`, `trd`, `summary`, nunca `*_agent`) e agora expõe o contrato explícito: `human_missing` (bool), `agent_mirror_available` e `only_mirror`. Quando só existe o espelho do agente, retorna `document: None` sem incluir o conteúdo do espelho no payload do gate; quando existe versão humana, retorna a última versão do kind humano mesmo que o espelho tenha versão/timestamp mais novo.
 - `board.html` (`renderGate`, pt-BR): com `human_missing`, avisa explicitamente que o agente ainda não gerou a versão humana (PRD/TRD/Resumo) em pt-BR para o operador e que o documento espelho do agente não é usado nem exibido para aprovação; havendo apenas espelho, acrescenta aviso específico.

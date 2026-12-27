@@ -49,13 +49,15 @@ def _parser() -> argparse.ArgumentParser:
     sp.add_argument("--serve", action="store_true", help="run the board server in the foreground")
     sp.add_argument("--stop", action="store_true")
     sp.add_argument("--port", type=int, default=8765)
-    sp = sub.add_parser("run-agent", help="run one agent on one task in a fresh window")
+    sp = sub.add_parser("run-agent", help="run one agent on one task in the background (no console window on Windows)")
     sp.add_argument("agent")
     sp.add_argument("--demand", required=True)
     sp.add_argument("--task", required=True)
     sp.add_argument("--card")
     sp.add_argument("--cwd")
     sp.add_argument("--consult", action="store_true", help="a read-only consultation (any agent, any phase)")
+    sp.add_argument("--window", action="store_true",
+                    help="forçar janela de console visível no Windows, para depuração")
     sp.add_argument("--json", action="store_true")
     sp = sub.add_parser("delete", help="delete a demand on a manager's execution of an operator order")
     sp.add_argument("demand_id")
@@ -240,7 +242,8 @@ def _run(args) -> int:
         from .adapters import hermes
         svc = open_service()
         last = svc.store.conn.execute("SELECT coalesce(max(id), 0) FROM messages").fetchone()[0]
-        res = hermes.run_agent(svc, args.demand, args.agent, args.task, args.card, args.cwd, consult=args.consult)
+        res = hermes.run_agent(svc, args.demand, args.agent, args.task, args.card, args.cwd, consult=args.consult,
+                               window=args.window)
         posted = [dict(r) for r in svc.store.conn.execute(
             "SELECT id, author, kind, text FROM messages WHERE id>? AND demand_id=? AND author!='operator' ORDER BY id",
             (last, args.demand))]

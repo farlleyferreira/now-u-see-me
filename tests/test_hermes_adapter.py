@@ -1,10 +1,11 @@
 import json
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from nowuseeme import flow, hook, paths, profiles
+from nowuseeme import cli, flow, hook, paths, profiles
 from nowuseeme.adapters import hermes
 from nowuseeme.service import Service
 from nowuseeme.store import Store
@@ -149,6 +150,46 @@ class HermesAdapterTest(TempHome):
         self.assertEqual(cmd[cmd.index("--provider") + 1], "anthropic")
         self.assertEqual(kw["env"]["NUSM_AGENT"], "developer-agent")
         self.assertEqual(kw["env"]["NUSM_DEMAND"], self.did)
+
+    def test_run_agent_hides_console_window_on_windows_by_default(self):
+        r = FakeRunner(results=[(0, "done", "")])
+        with mock.patch.object(sys, "platform", "win32"):
+            hermes.run_agent(self.svc, self.did, "developer-agent", "implement", runner=r, consult=True)
+        _, kw = r.calls[0]
+        self.assertEqual(kw.get("creationflags"), 0x08000000)
+
+    def test_run_agent_window_flag_keeps_console_visible_on_windows(self):
+        r = FakeRunner(results=[(0, "done", "")])
+        with mock.patch.object(sys, "platform", "win32"):
+            hermes.run_agent(self.svc, self.did, "developer-agent", "implement", runner=r, consult=True,
+                             window=True)
+        _, kw = r.calls[0]
+        self.assertNotIn("creationflags", kw)
+
+    def test_run_agent_does_not_pass_creationflags_off_windows(self):
+        r = FakeRunner(results=[(0, "done", "")])
+        with mock.patch.object(sys, "platform", "linux"):
+            hermes.run_agent(self.svc, self.did, "developer-agent", "implement", runner=r, consult=True)
+        _, kw = r.calls[0]
+        self.assertNotIn("creationflags", kw)
+
+    def test_run_agent_passes_provider_model_and_source_flags(self):
+        r = FakeRunner(results=[(0, "done", "")])
+        hermes.run_agent(self.svc, self.did, "developer-agent", "implement", runner=r, consult=True)
+        cmd, _ = r.calls[0]
+        self.assertEqual(cmd[cmd.index("--provider") + 1], "anthropic")
+        self.assertEqual(cmd[cmd.index("-m") + 1], hermes.STRONG["anthropic"])
+        self.assertEqual(cmd[cmd.index("--source") + 1], "cli")
+
+    def test_cli_run_agent_window_flag_passes_through(self):
+        fake = mock.Mock(return_value={"ok": True, "provider": "anthropic", "output": ""})
+        with mock.patch("nowuseeme.app.open_service", return_value=self.svc), \
+                mock.patch.object(hermes, "run_agent", fake):
+            self.assertEqual(cli.main(["run-agent", "security-agent", "--demand", self.did,
+                                       "--task", "scan", "--window"]), 0)
+        self.assertTrue(fake.call_args.kwargs["window"])
+        self.assertFalse(cli._parser().parse_args(
+            ["run-agent", "security-agent", "--demand", self.did, "--task", "scan"]).window)
 
     def test_provider_fallback_order_on_quota(self):
         r = FakeRunner(results=[(1, "", "Error: usage limit reached"), (1, "", "429 rate limit"), (0, "ok", "")])

@@ -255,6 +255,13 @@ def uninstall(runner=subprocess.run) -> list:
     return steps
 
 
+def _window_flags(window: bool) -> dict:
+    """On Windows hide the console window per task unless the operator asked to see it."""
+    if window or sys.platform != "win32":
+        return {}
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+
+
 def model_for(agent: str, provider: str) -> str | None:
     table = CHEAP if agent in CHEAP_ROLES else STRONG
     return table.get(provider)
@@ -270,7 +277,7 @@ def build_prompt(svc, demand_id: str, agent: str, task: str, card_id: str | None
 
 
 def run_agent(svc, demand_id: str, agent: str, task: str, card_id: str | None = None, cwd: str | None = None,
-              runner=subprocess.run, timeout: int = 1800, consult: bool = False) -> dict:
+              runner=subprocess.run, timeout: int = 1800, consult: bool = False, window: bool = False) -> dict:
     if agent not in profiles.AGENTS:
         raise ValueError(f"unknown agent {agent}")
     svc.check_turn(demand_id, agent, card_id, consult=consult)  # raises Refused (exit 3) before any session starts
@@ -296,7 +303,7 @@ def run_agent(svc, demand_id: str, agent: str, task: str, card_id: str | None = 
             if model:
                 cmd += ["-m", model]
             r = runner(cmd, capture_output=True, text=True, env=env, cwd=cwd, timeout=timeout,
-                       encoding="utf-8", errors="replace")
+                       encoding="utf-8", errors="replace", **_window_flags(window))
             out = (r.stdout or "") + (r.stderr or "")
             attempts.append({"provider": provider, "returncode": r.returncode})
             if r.returncode == 0 and not _QUOTA.search(r.stderr or ""):
