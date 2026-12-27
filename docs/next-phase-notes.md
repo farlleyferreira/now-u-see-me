@@ -1,0 +1,26 @@
+# Anotações do operador para a próxima fase (v0.x)
+
+Analisar e discutir junto com o restante do planejamento da próxima fase. Nada aqui foi implementado ainda.
+Origem: teste de saída da v0.1 com 5 sites (2026-12-26).
+
+1. **Documentos para aprovação** — o operador aprova os documentos para humanos (PRD, TRD, resumo), em português
+   ou na língua do sistema, não as versões para agentes (`prd_agent`, `trd_agent`).
+2. **Relatório do manager em HTML** — o relatório de ciclo deve ser uma página HTML.
+3. **Navegação entre demandas no board** — a caixa de seleção no topo é ruim; pensar uma navegação melhor
+   (lista lateral, filtros por projeto/estado etc.).
+4. **Idioma das superfícies humanas** — board e documentação para humanos sempre em português ou na língua do
+   sistema (hoje estão em inglês).
+5. **Tasks sem janela de console** — cada `run-agent` abre uma janela de console no Windows; rodar em segundo
+   plano, sem janela, mantendo a visibilidade pelo board e pelas sessões dos perfis `nusm-*`.
+6. **Impacto calculado como alto em tudo** — os agentes trataram impacto como "importância para o produto", não
+   como "o quanto a mudança mexe no produto existente". Para projetos novos, o impacto deve começar baixo.
+   Causa: as escalas de complexidade/impacto/risco não estão definidas nos perfis e nada no código confere a nota.
+   Ideia: a nota de impacto vem com a lista de arquivos/módulos já existentes que a task altera, conferida no git
+   (lista vazia → impacto baixo).
+7. **Quem avalia complexidade, impacto e risco** — deveria ser o scout (com evidência no código), conferido pelo
+   manager; não o product-agent, o planner ou o architect. No teste, o scout não participou e o manager não revisou.
+   Erro do assistente: atribuiu a fase `assessment` ao architect e deixou quem cria o card dar as notas.
+   Ideia: scout já na v0.1/v0.x como único avaliador; o sistema recusa notas que não venham dele; o manager confere
+   antes da execução.
+8. **"Não inventar" não foi cumprido** — a regra existe nos perfis, mas classificações sem definição passaram sem
+   pergunta. Levar para o código o que puder ser conferido (como já feito com aprovações e evidências).
