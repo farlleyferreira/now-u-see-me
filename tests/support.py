@@ -13,11 +13,12 @@ class TempHome(unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        self._old_env = {k: os.environ.get(k) for k in ("NUSM_HOME", "NUSM_EVIDENCE_MAX", "NUSM_AGENT")}
+        self._old_env = {k: os.environ.get(k) for k in ("NUSM_HOME", "NUSM_EVIDENCE_MAX", "NUSM_AGENT", "NUSM_DOCTOR_RUNTIME")}
         self.home = Path(tempfile.mkdtemp(prefix="nusm-test-"))
         os.environ["NUSM_HOME"] = str(self.home)
         os.environ.pop("NUSM_EVIDENCE_MAX", None)
         os.environ.pop("NUSM_AGENT", None)
+        os.environ["NUSM_DOCTOR_RUNTIME"] = "0"  # doctor must not query the real runtime from tests
 
     def tearDown(self):
         for k, v in self._old_env.items():

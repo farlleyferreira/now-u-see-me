@@ -421,6 +421,17 @@ class Service:
             "session_id": session_id, "event": event, "tool": tool,
             "detail": json.dumps(detail, ensure_ascii=False), "created_at": now()})])
 
+    def bind_host(self, session_id, demand_id) -> None:
+        """The operator's own session starts working on a demand: its messages now belong to that demand."""
+        self._demand(demand_id)
+        row = self._one("SELECT agent, demand_id FROM sessions WHERE session_id=?", (session_id,))
+        if row is None:
+            self._commit("session", [self._ins("sessions", {"session_id": session_id, "agent": "host",
+                                                             "demand_id": demand_id, "created_at": now()})])
+        elif row["agent"] == "host" and row["demand_id"] != demand_id:
+            self._commit("session", [{"op": "update", "table": "sessions", "set": {"demand_id": demand_id},
+                                      "where": {"session_id": session_id}}])
+
     def bind_session(self, session_id, agent, demand_id, card_id=None) -> None:
         if agent not in self.flow.agents:
             raise Refused("unknown_agent", agent)

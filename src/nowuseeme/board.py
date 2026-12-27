@@ -1,0 +1,326 @@
+"""Local board: follow every demand live (phases, cards, the agents' thread, documents, cost) and decide the
+PRD/TRD/summary gates. Standard library only, bound to 127.0.0.1, protected by a session token and Origin/Host checks.
+
+Every action goes through the same service rules as the chat: the board can never move a card to done or skip a gate.
+"""
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from importlib import resources
+from pathlib import Path
+
+from . import flow as flow_mod
+from . import paths
+from .service import Refused, Service
+from .store import Store
+
+DEFAULT_PORT = 8765
+COOKIE = "nusm_board"
+
+
+def state_file() -> Path:
+    return paths.data_dir() / "board.json"
+
+
+# ---- read model ----------------------------------------------------------------------------------
+def demands(store: Store) -> list:
+    rows = store.conn.execute(
+        "SELECT d.id, d.title, d.track, d.phase, d.status, d.created_at, p.name project, p.root, "
+        "(SELECT count(*) FROM messages m WHERE m.demand_id=d.id) messages, "
+        "(SELECT max(created_at) FROM messages m WHERE m.demand_id=d.id) last_activity "
+        "FROM demands d JOIN projects p ON p.id=d.project_id ORDER BY d.created_at DESC").fetchall()
+    return [dict(r) for r in rows]
+
+
+def pending_gate(store: Store, fl, d) -> dict | None:
+    gate = fl.gate_for(d["phase"])
+    if not gate or d["status"] != "open":
+        return None
+    kind = fl.gate_documents[gate]
+    doc = store.conn.execute("SELECT version, content, author, created_at FROM documents WHERE demand_id=? AND kind=? "
+                             "ORDER BY version DESC LIMIT 1", (d["id"], kind)).fetchone()
+    if doc is None:
+        return {"gate": gate, "document": None}
+    dec = store.conn.execute("SELECT verdict, doc_version FROM decisions WHERE demand_id=? AND gate=? "
+                             "ORDER BY created_at DESC LIMIT 1", (d["id"], gate)).fetchone()
+    decided = dec is not None and dec["doc_version"] == doc["version"]
+    return {"gate": gate, "document": dict(doc), "decided": decided, "verdict": dec["verdict"] if (decided and dec) else None}
+
+
+def demand_detail(store: Store, fl, demand_id: str) -> dict:
+    c = store.conn
+    d = c.execute("SELECT d.*, p.name project, p.root FROM demands d JOIN projects p ON p.id=d.project_id "
+                  "WHERE d.id=?", (demand_id,)).fetchone()
+    if d is None:
+        raise KeyError(demand_id)
+    track = d["track"] or "standard"
+    out = {"demand": dict(d), "phases": fl.phases(track), "track_known": bool(d["track"]),
+           "columns": fl.card_columns, "agents": fl.agents}
+    out["gate"] = pending_gate(store, fl, d)
+    out["cards"] = [dict(r) for r in c.execute(
+        "SELECT c.*, (SELECT count(*) FROM criteria k WHERE k.card_id=c.id) criteria_total, "
+        "(SELECT count(*) FROM criteria k WHERE k.card_id=c.id AND k.status='verified') criteria_verified "
+        "FROM cards c WHERE c.demand_id=? ORDER BY c.priority DESC, c.created_at", (demand_id,))]
+    out["messages"] = [dict(r) for r in c.execute(
+        "SELECT id, author, kind, text, mentions, created_at FROM messages WHERE demand_id=? ORDER BY id DESC LIMIT 400",
+        (demand_id,))][::-1]
+    out["documents"] = [dict(r) for r in c.execute(
+        "SELECT kind, version, author, created_at, content FROM documents WHERE demand_id=? ORDER BY kind, version",
+        (demand_id,))]
+    out["decisions"] = [dict(r) for r in c.execute(
+        "SELECT gate, verdict, condition, actor, by_proxy, doc_version, reason, created_at FROM decisions "
+        "WHERE demand_id=? ORDER BY created_at", (demand_id,))]
+    out["transitions"] = [dict(r) for r in c.execute(
+        "SELECT card_id, from_state, to_state, actor, reason, created_at FROM transitions WHERE demand_id=? "
+        "ORDER BY id DESC LIMIT 100", (demand_id,))]
+    agents = {}
+    for r in c.execute("SELECT agent, count(*) calls, sum(input_tokens) i, sum(output_tokens) o, sum(cache_read) cr, "
+                       "max(created_at) last FROM runs WHERE demand_id=? GROUP BY agent", (demand_id,)):
+        agents[r["agent"]] = {"calls": r["calls"], "input": r["i"], "output": r["o"], "cache_read": r["cr"],
+                              "last": r["last"]}
+    for r in c.execute("SELECT s.agent, max(k.created_at) last FROM sessions s JOIN checkpoints k "
+                       "ON k.session_id=s.session_id WHERE s.demand_id=? AND s.agent!='host' GROUP BY s.agent",
+                       (demand_id,)):
+        a = agents.setdefault(r["agent"], {"calls": 0, "input": None, "output": None, "cache_read": None, "last": None})
+        a["last"] = max(a["last"] or 0, r["last"] or 0)
+    now = time.time()
+    for a in agents.values():
+        a["working"] = bool(a["last"] and now - a["last"] < 90)
+    out["agent_activity"] = agents
+    out["evidence"] = [dict(r) for r in c.execute(
+        "SELECT id, card_id, kind, size, truncated, commit_sha, author, created_at FROM evidence WHERE demand_id=? "
+        "ORDER BY created_at DESC LIMIT 100", (demand_id,))]
+    return out
+
+
+def decide(svc: Service, demand_id: str, gate: str, verdict: str, reason: str | None) -> str:
+    """A board click is the operator's decision: it is recorded as an operator message, then decided on it."""
+    if verdict not in ("approved", "rejected"):
+        raise Refused("invalid", "verdict must be approved or rejected")
+    if verdict == "rejected" and not (reason or "").strip():
+        raise Refused("reason_missing", "say why you reject, so the agent can fix it")
+    d = svc._demand(demand_id)
+    doc = svc.latest_document(demand_id, svc.flow.gate_documents.get(gate, gate))
+    version = doc["version"] if doc else "?"
+    word = "Approved" if verdict == "approved" else "Rejected"
+    text = f"{word} on the board: {gate.upper()} v{version}." + (f" Reason: {reason.strip()}" if reason else "")
+    if d["phase"] != _phase_of_gate(svc.flow, gate):
+        raise Refused("wrong_phase", f"demand is in phase {d['phase']}, not at the {gate} gate")
+    mid = svc.record_operator_message(text, session_id="board", demand_id=demand_id)
+    return svc.decide(demand_id, gate, verdict, "operator", message_id=mid, reason=reason or None)
+
+
+def _phase_of_gate(fl, gate):
+    return next((p for p, g in fl.gates.items() if g == gate), None)
+
+
+# ---- HTTP ----------------------------------------------------------------------------------------
+class _Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "NowUSeeMeBoard/1"
+    token = ""
+    port = 0
+
+    def log_message(self, format, *args):  # noqa: A002 - quiet
+        pass
+
+    def _allowed_host(self) -> bool:
+        host = (self.headers.get("Host") or "").lower()
+        return host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
+
+    def _authed(self) -> bool:
+        cookies = self.headers.get("Cookie") or ""
+        jar = dict(p.strip().split("=", 1) for p in cookies.split(";") if "=" in p)
+        supplied = jar.get(COOKIE) or self.headers.get("X-NUSM-Token") or ""
+        return secrets.compare_digest(supplied, self.token)
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
+        data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _open(self):
+        store = Store(paths.db_path())
+        return store, Service(store, flow_mod.load())
+
+    def do_GET(self):
+        if not self._allowed_host():
+            return self._send(403, {"error": "bad host"})
+        url = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(url.query)
+        if url.path == "/":
+            t = (q.get("t") or [""])[0]
+            if t and secrets.compare_digest(t, self.token):
+                # move the token into an HttpOnly cookie and drop it from the address bar
+                return self._send(303, b"", "text/plain", {
+                    "Set-Cookie": f"{COOKIE}={self.token}; HttpOnly; SameSite=Strict; Path=/", "Location": "/"})
+            if not self._authed():
+                return self._send(401, b"Open the board with the link printed by `now-u-see-me board`.",
+                                  "text/plain; charset=utf-8")
+            page = resources.files("nowuseeme").joinpath("board.html").read_bytes()
+            return self._send(200, page, "text/html; charset=utf-8")
+        if not self._authed():
+            return self._send(401, {"error": "unauthorized"})
+        store = None
+        try:
+            store, _svc = self._open()
+            fl = flow_mod.load()
+            if url.path == "/api/ping":
+                return self._send(200, {"ok": True})
+            if url.path == "/api/demands":
+                return self._send(200, {"demands": demands(store)})
+            if url.path.startswith("/api/demand/"):
+                did = urllib.parse.unquote(url.path[len("/api/demand/"):])
+                try:
+                    return self._send(200, demand_detail(store, fl, did))
+                except KeyError:
+                    return self._send(404, {"error": "no such demand"})
+            return self._send(404, {"error": "not found"})
+        finally:
+            if store:
+                store.close()
+
+    def do_POST(self):
+        try:  # always drain the body first: rejecting early makes Windows abort the client's connection
+            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(min(n, 65536)) if n > 0 else b""
+        except (ValueError, OSError):
+            raw = b""
+        if not self._allowed_host():
+            return self._send(403, {"error": "bad host"})
+        origin = self.headers.get("Origin") or ""
+        if origin not in (f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"):
+            return self._send(403, {"error": "bad origin"})
+        if not self._authed():
+            return self._send(401, {"error": "unauthorized"})
+        if urllib.parse.urlparse(self.path).path != "/api/decide":
+            return self._send(404, {"error": "not found"})
+        try:
+            body = json.loads(raw or b"{}")
+        except ValueError:
+            return self._send(400, {"error": "bad json"})
+        store = None
+        try:
+            store, svc = self._open()
+            dec = decide(svc, str(body.get("demand_id")), str(body.get("gate")), str(body.get("verdict")),
+                         body.get("reason"))
+            return self._send(200, {"decision_id": dec})
+        except Refused as exc:
+            return self._send(409, {"error": exc.reason, "code": exc.code})
+        finally:
+            if store:
+                store.close()
+
+
+def make_server(port: int = DEFAULT_PORT, token: str | None = None):
+    token = token or secrets.token_urlsafe(24)
+    try:
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+    except OSError:
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)  # port taken: any free one
+    real_port = srv.server_address[1]
+    handler = type("Handler", (_Handler,), {"token": token, "port": real_port})
+    srv.RequestHandlerClass = handler
+    return srv, real_port, token
+
+
+def url_for(port: int, token: str) -> str:
+    return f"http://127.0.0.1:{port}/?t={token}"
+
+
+def serve_forever(port: int = DEFAULT_PORT) -> None:
+    srv, real_port, token = make_server(port)
+    sf = state_file()
+    sf.parent.mkdir(parents=True, exist_ok=True)
+    sf.write_text(json.dumps({"port": real_port, "token": token, "pid": os.getpid()}), encoding="utf-8")
+    try:
+        srv.serve_forever()
+    finally:
+        srv.server_close()
+
+
+def _alive(info: dict) -> bool:
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{info['port']}/api/ping",
+                                     headers={"X-NUSM-Token": info["token"]})
+        with urllib.request.urlopen(req, timeout=2) as r:
+            return r.status == 200
+    except (OSError, KeyError, ValueError):
+        return False
+
+
+def ensure(launcher_cmd: list | None = None, timeout: float = 15.0) -> str:
+    """Start the board in the background if it is not running; return its URL."""
+    sf = state_file()
+    if sf.exists():
+        try:
+            info = json.loads(sf.read_text(encoding="utf-8"))
+            if _alive(info):
+                return url_for(info["port"], info["token"])
+        except ValueError:
+            pass
+        sf.unlink(missing_ok=True)
+    cmd = launcher_cmd or [sys.executable, "-m", "nowuseeme", "board", "--serve"]
+    kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+                "close_fds": True}
+    if os.name == "nt":
+        kw["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED | NEW_GROUP | NO_WINDOW
+    else:
+        kw["start_new_session"] = True
+    env = dict(os.environ, NUSM_HOME=str(paths.data_dir()))
+    src = str(Path(__file__).resolve().parents[1])
+    env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    subprocess.Popen(cmd, env=env, **kw)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if sf.exists():
+            try:
+                info = json.loads(sf.read_text(encoding="utf-8"))
+                if _alive(info):
+                    return url_for(info["port"], info["token"])
+            except ValueError:
+                pass
+        time.sleep(0.2)
+    raise RuntimeError("the board did not start; run `now-u-see-me board --serve` to see why")
+
+
+def stop() -> bool:
+    sf = state_file()
+    if not sf.exists():
+        return False
+    try:
+        info = json.loads(sf.read_text(encoding="utf-8"))
+        pid = int(info["pid"])
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+        else:
+            os.kill(pid, 15)
+    except (ValueError, KeyError, OSError):
+        pass
+    sf.unlink(missing_ok=True)
+    return True
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]

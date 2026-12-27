@@ -42,6 +42,11 @@ def _parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", action="store_true")
     sp = sub.add_parser("install", help="install the runtime adapter")
     sp.add_argument("runtime", choices=["hermes"])
+    sp = sub.add_parser("board", help="open the local board (starts it in the background if needed)")
+    sp.add_argument("--no-open", action="store_true", help="print the link without opening a browser")
+    sp.add_argument("--serve", action="store_true", help="run the board server in the foreground")
+    sp.add_argument("--stop", action="store_true")
+    sp.add_argument("--port", type=int, default=8765)
     sp = sub.add_parser("run-agent", help="run one agent on one task in a fresh window")
     sp.add_argument("agent")
     sp.add_argument("--demand", required=True)
@@ -96,12 +101,21 @@ def _run(args) -> int:
         except ValueError:
             print(json.dumps({"action": "block", "message": "Now U See Me: unreadable hook payload."}))
             return 0
+        if (paths.data_dir() / "hook-trace.on").exists():  # diagnostics: touch this file to trace hook payloads
+            try:
+                from .redact import mask_obj
+                slim = {k: payload.get(k) for k in ("hook_event_name", "tool_name", "session_id", "profile", "cwd")}
+                slim["tool_input"] = mask_obj(str(payload.get("tool_input"))[:300])
+                with open(paths.data_dir() / "hook-trace.jsonl", "a", encoding="utf-8") as f:
+                    f.write(json.dumps(slim, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
         try:
             svc = open_service()
-        except Exception:  # noqa: BLE001 - database unavailable: still enforce policy (as host, the strict side)
+        except Exception:  # noqa: BLE001 - database unavailable: still enforce policy
             if payload.get("hook_event_name") == "pre_tool_call":
                 res = hook.decide_tool(payload.get("tool_name"), payload.get("tool_input") or {}, payload.get("cwd"),
-                                       "operator")
+                                       hook.agent_of(payload) or "operator")
                 if res:
                     print(json.dumps(res))
             return 0
@@ -152,11 +166,39 @@ def _run(args) -> int:
         for step in hermes.install():
             print(step)
         return 0
+    if args.cmd == "board":
+        from . import board
+        if args.stop:
+            print("board stopped" if board.stop() else "board was not running")
+            return 0
+        if args.serve:
+            open_service().store.close()  # create/migrate the database before serving
+            board.serve_forever(args.port)
+            return 0
+        from .adapters import hermes
+        url = board.ensure([sys.executable, str(hermes.launcher_path()), "board", "--serve", "--port", str(args.port)]
+                           if hermes.launcher_path().exists() else None)
+        if not args.no_open:
+            import webbrowser
+            webbrowser.open(url)
+        print(url)
+        return 0
     if args.cmd == "run-agent":
         from .adapters import hermes
         svc = open_service()
+        last = svc.store.conn.execute("SELECT coalesce(max(id), 0) FROM messages").fetchone()[0]
         res = hermes.run_agent(svc, args.demand, args.agent, args.task, args.card, args.cwd)
-        _out(args, res, res["output"])
+        posted = [dict(r) for r in svc.store.conn.execute(
+            "SELECT id, author, kind, text FROM messages WHERE id>? AND demand_id=? AND author!='operator' ORDER BY id",
+            (last, args.demand))]
+        res["posted"] = posted
+        if posted:
+            text = "\n\n".join(f"**{m['author']}** ({m['kind']}, message {m['id']}):\n{m['text']}" for m in posted)
+        else:
+            text = f"{args.agent} posted nothing to the thread. Its final output:\n{res['output']}"
+        if not res["ok"]:
+            text = f"run-agent FAILED ({res.get('provider')}):\n{res['output']}\n\n" + (text if posted else "")
+        _out(args, res, text)
         return 0 if res["ok"] else 1
     return 2
 

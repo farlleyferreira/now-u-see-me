@@ -325,7 +325,8 @@ class HookIdentityTest(Base):
         self.assertEqual(r["action"], "block")
 
     def test_fail_closed_on_bad_input(self):
-        res = hook.handle({"hook_event_name": "pre_tool_call", "tool_name": "terminal", "tool_input": "git push"},
+        res = hook.handle({"hook_event_name": "pre_tool_call", "tool_name": "terminal", "tool_input": "git push",
+                           "profile": "nusm-developer"},
                           self.svc, git_branch=br("x"))
         self.assertEqual(res["action"], "block")
 
@@ -334,14 +335,17 @@ class HookIdentityTest(Base):
         import shutil
         shutil.rmtree(paths.journal_dir(), ignore_errors=True)
         paths.journal_dir().write_text("not a dir", encoding="utf-8")
-        res = hook.handle({"hook_event_name": "pre_tool_call", "tool_name": "terminal",
+        res = hook.handle({"hook_event_name": "pre_tool_call", "tool_name": "terminal", "profile": "nusm-developer",
                            "tool_input": {"command": "git push"}}, self.svc, git_branch=br("x"))
         self.assertEqual(res["action"], "block")
         paths.journal_dir().unlink()
 
     def test_operator_message_gets_host_demand(self):
-        hook.handle({"hook_event_name": "pre_llm_call", "session_id": "host", "extra": {"user_message": "yes"}},
+        hook.handle({"hook_event_name": "pre_tool_call", "session_id": "host", "profile": "default",
+                     "tool_name": "mcp__nusm__nusm_post", "tool_input": {"demand_id": self.did, "author": "host"}},
                     self.svc)
+        hook.handle({"hook_event_name": "pre_llm_call", "session_id": "host", "profile": "default",
+                     "extra": {"user_message": "yes"}}, self.svc)
         d = self.store.conn.execute("SELECT demand_id FROM messages WHERE author='operator'").fetchone()[0]
         self.assertEqual(d, self.did)
 

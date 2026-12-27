@@ -48,14 +48,18 @@ class HandleTest(TempHome):
         super().tearDown()
 
     def test_every_event_checkpointed(self):
-        hook.handle({"hook_event_name": "post_tool_call", "tool_name": "write_file", "session_id": "s",
+        hook.handle({"hook_event_name": "post_tool_call", "tool_name": "write_file", "session_id": "s", "profile": "nusm-developer",
                      "tool_input": {"path": "a.py", "content": "x" * 5000}, "extra": {"duration_ms": 7}}, self.svc)
         row = self.store.conn.execute("SELECT event, tool, detail FROM checkpoints").fetchone()
         self.assertEqual((row[0], row[1]), ("post_tool_call", "write_file"))
         self.assertLess(len(row[2]), 1000)
 
     def test_operator_message_captured(self):
-        hook.handle({"hook_event_name": "pre_llm_call", "session_id": "s",
+        pid = self.svc.register_project("p", "/r")
+        did = self.svc.open_demand(pid, "t", "operator")
+        hook.handle({"hook_event_name": "pre_tool_call", "session_id": "s", "profile": "default",
+                     "tool_name": "mcp__nusm__nusm_read_thread", "tool_input": {"demand_id": did}}, self.svc)
+        hook.handle({"hook_event_name": "pre_llm_call", "session_id": "s", "profile": "default",
                      "extra": {"user_message": "I approve the PRD"}}, self.svc)
         row = self.store.conn.execute("SELECT author, kind, text FROM messages").fetchone()
         self.assertEqual(tuple(row), ("operator", "operator", "I approve the PRD"))
@@ -82,17 +86,35 @@ class HandleTest(TempHome):
         self.assertEqual(tuple(row), ("qa-agent", "dem_1", 5, 9, 100, 1500))
 
     def test_usage_as_string_recorded(self):
-        hook.handle({"hook_event_name": "post_api_request", "session_id": "x",
+        hook.handle({"hook_event_name": "post_api_request", "session_id": "x", "profile": "nusm-qa",
                      "extra": {"usage": "{'input_tokens': 7, 'output_tokens': 1}"}}, self.svc)
         self.assertEqual(self.store.conn.execute("SELECT input_tokens FROM runs").fetchone()[0], 7)
 
     def test_api_error_is_operational_failure(self):
-        hook.handle({"hook_event_name": "api_request_error", "extra": {"provider": "anthropic"}}, self.svc)
+        hook.handle({"hook_event_name": "api_request_error", "profile": "nusm-qa", "extra": {"provider": "anthropic"}}, self.svc)
         self.assertEqual(self.store.conn.execute("SELECT status FROM runs").fetchone()[0], "operational_failure")
 
     def test_pre_tool_call_returns_block(self):
-        res = hook.handle({"hook_event_name": "pre_tool_call", "tool_name": "terminal", "cwd": "/r",
+        res = hook.handle({"hook_event_name": "pre_tool_call", "tool_name": "terminal", "cwd": "/r", "profile": "nusm-developer",
                            "tool_input": {"command": "git push"}}, self.svc, git_branch=br("x"))
+        self.assertEqual(res["action"], "block")
+
+    def test_unrelated_host_chat_records_nothing(self):
+        for ev in ({"hook_event_name": "pre_llm_call", "session_id": "h", "profile": "default",
+                    "extra": {"user_message": "hello, unrelated work"}},
+                   {"hook_event_name": "pre_tool_call", "session_id": "h", "profile": "default",
+                    "tool_name": "terminal", "tool_input": {"command": "git push"}}):
+            self.assertIsNone(hook.handle(ev, self.svc))
+        for t in ("messages", "checkpoints", "sessions"):
+            self.assertEqual(self.store.conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0], 0, t)
+
+    def test_profile_beats_prompt_header(self):
+        packet = "demand_id: dem_1\ncard_id: -\nproject_root: /r\nyour_name: qa-agent\n\n"
+        hook.handle({"hook_event_name": "pre_llm_call", "session_id": "d", "profile": "nusm-developer",
+                     "extra": {"user_message": packet}}, self.svc)
+        self.assertEqual(self.store.conn.execute("SELECT agent FROM sessions").fetchone()[0], "developer-agent")
+        res = hook.handle({"hook_event_name": "pre_tool_call", "session_id": "d", "profile": "nusm-developer",
+                           "tool_name": "mcp__nusm__nusm_add_evidence", "tool_input": {"author": "qa-agent"}}, self.svc)
         self.assertEqual(res["action"], "block")
 
 

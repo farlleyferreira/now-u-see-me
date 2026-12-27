@@ -77,7 +77,7 @@ class UninstallTest(TempHome):
         self.assertFalse(paths.db_path().exists())
         self.assertFalse(paths.journal_dir().exists())
         self.assertEqual(len(backup.list_backups(paths.backups_dir())), 1)
-        runner.assert_called_once()
+        self.assertEqual(runner.call_args_list[-1].args[0], info["package_command"])
 
 
 if __name__ == "__main__":

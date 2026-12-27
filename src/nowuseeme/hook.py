@@ -13,7 +13,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-from . import paths
+from . import paths, profiles
 from .redact import mask
 
 _PROTECTED = {"main", "master"}
@@ -186,22 +186,27 @@ def _touches_data_dir(text: str) -> bool:
 
 
 def decide_tool(tool: str | None, args, cwd: str | None, agent: str, git_branch=current_branch) -> dict | None:
-    """Policy for one tool call, computed without touching the database."""
+    """Policy for one tool call, computed without touching the database.
+
+    agent == "operator" is the operator's own (host) session: their terminal and files are theirs; only the kit's
+    MCP tools are restricted (the host relays, it never acts as an agent).
+    """
     if not isinstance(args, dict):
         args = {"raw": str(args)}
     tool = tool or ""
-    if tool in ("terminal", "execute_code", "process", "shell"):
-        text = "\n".join(str(args.get(k, "")) for k in ("command", "code", "cmd", "raw"))
-        return decide_terminal(text, cwd, git_branch)
-    if tool in ("write_file", "patch", "edit_file", "delete_file"):
-        if _touches_data_dir(str(args.get("path", ""))):
-            return {"action": _BLOCK, "message": "Now U See Me: the kit's data folder is written only by the kit."}
-        return None
     prefix = next((p for p in AGENT_TOOLS_PREFIXES if tool.startswith(p)), None)
+    if agent != "operator":
+        if tool in ("terminal", "execute_code", "process", "shell"):
+            text = "\n".join(str(args.get(k, "")) for k in ("command", "code", "cmd", "raw"))
+            return decide_terminal(text, cwd, git_branch)
+        if tool in ("write_file", "patch", "edit_file", "delete_file"):
+            if _touches_data_dir(str(args.get("path", ""))):
+                return {"action": _BLOCK, "message": "Now U See Me: the kit's data folder is written only by the kit."}
+            return None
     if prefix:
         name = tool[len(prefix):]
         declared = {f: args.get(f) for f in _ACTOR_FIELDS if args.get(f)}
-        if agent == "operator":  # the host session: relay only, never act as an agent
+        if agent == "operator":
             if name not in HOST_TOOLS:
                 return {"action": _BLOCK, "message": f"Now U See Me: {name} is for the agents, not the host session."}
             bad = [v for v in declared.values() if v not in ("operator", "host")]
@@ -237,35 +242,66 @@ def _usage(u):
     return None
 
 
-def _identity(service, session, event, extra):
-    """Agent sessions are bound by the header run-agent puts at the top of their first prompt.
+def agent_of(payload: dict) -> str | None:
+    """The agent a hook payload belongs to, from the runtime profile that fired it (a prompt cannot forge it)."""
+    return profiles.agent_for_profile(payload.get("profile"))
 
-    Runtime hooks run with a filtered environment, so identity cannot travel in env vars. A session with no
-    binding is the operator's own (host) session.
-    """
+
+def _identity(service, session, event, extra, by_profile):
+    """Agent sessions are known by their profile (or, for runtimes that report no profile, by the header run-agent
+    writes at the top of the first prompt). The demand always comes from that header."""
+    row = None
     if session:
         row = service.store.conn.execute("SELECT agent, demand_id FROM sessions WHERE session_id=?",
                                          (session,)).fetchone()
-        if row:
-            return row[0], row[1]
-    if event == "pre_llm_call" and extra.get("user_message"):
+    if row and row[0] != "host" and (by_profile is None or row[0] == by_profile):
+        return row[0], row[1]
+    if event == "pre_llm_call" and extra.get("user_message") and session:
         m = _HEADER.match(str(extra["user_message"]))
-        if m and session:
+        if m:
+            agent = by_profile or m.group("agent")
             card = None if m.group("card") == "-" else m.group("card")
-            service.bind_session(session, m.group("agent"), m.group("demand"), card)
-            return m.group("agent"), m.group("demand")
+            service.bind_session(session, agent, m.group("demand"), card)
+            return agent, m.group("demand")
+    if by_profile:
+        return by_profile, None
     return "operator", None
 
 
-def _host_demand(service, session):
-    """The demand the operator's session is working on: the latest one it touched, else the latest open one."""
-    row = service.store.conn.execute(
-        "SELECT demand_id FROM messages WHERE session_id IS ? AND demand_id IS NOT NULL ORDER BY id DESC LIMIT 1",
-        (session,)).fetchone()
-    if row:
-        return row[0]
-    row = service.store.conn.execute("SELECT id FROM demands WHERE status='open' ORDER BY created_at DESC LIMIT 1").fetchone()
-    return row[0] if row else None
+def _handle_host(payload, service) -> dict | None:
+    """The operator's own session. Silent unless it works on a demand: nothing is recorded for unrelated chats."""
+    event = payload.get("hook_event_name") or ""
+    tool = payload.get("tool_name") or ""
+    args = payload.get("tool_input") or {}
+    session = payload.get("session_id")
+    extra = payload.get("extra") if isinstance(payload.get("extra"), dict) else {}
+    if event == "pre_tool_call":
+        if not any(tool.startswith(p) for p in AGENT_TOOLS_PREFIXES):
+            return None
+        try:
+            decision = decide_tool(tool, args, payload.get("cwd"), "operator")
+        except Exception as exc:  # noqa: BLE001 - fail closed
+            return {"action": _BLOCK, "message": f"Now U See Me: policy check failed ({type(exc).__name__})."}
+        if decision is None and session and isinstance(args, dict) and args.get("demand_id"):
+            try:
+                service.bind_host(session, str(args["demand_id"]))
+            except Exception:  # noqa: BLE001
+                pass
+        return decision
+    if event == "pre_llm_call" and session and extra.get("user_message"):
+        try:
+            row = service.store.conn.execute("SELECT demand_id FROM sessions WHERE session_id=? AND agent='host'",
+                                             (session,)).fetchone()
+            if row:
+                text = str(extra["user_message"])
+                last = service.store.conn.execute(
+                    "SELECT text FROM messages WHERE kind='operator' AND session_id IS ? ORDER BY id DESC LIMIT 1",
+                    (session,)).fetchone()
+                if not last or last[0] != mask(text.replace("\r\n", "\n")):  # fires on every model call of a turn
+                    service.record_operator_message(text, session_id=session, demand_id=row[0])
+        except Exception:  # noqa: BLE001
+            pass
+    return None
 
 
 def handle(payload: dict, service, git_branch=current_branch) -> dict | None:
@@ -277,12 +313,15 @@ def handle(payload: dict, service, git_branch=current_branch) -> dict | None:
     session = payload.get("session_id")
     args = payload.get("tool_input") or {}
     cwd = payload.get("cwd")
+    by_profile = agent_of(payload)
 
-    # 1) identity (read-only lookup; a failure means "treat as operator": the stricter host rules apply)
+    # 1) identity. A known agent profile stays that agent even if the lookup fails.
     try:
-        agent, demand = _identity(service, session, event, extra)
+        agent, demand = _identity(service, session, event, extra, by_profile)
     except Exception:  # noqa: BLE001
-        agent, demand = "operator", None
+        agent, demand = (by_profile or "operator"), None
+    if agent == "operator":
+        return _handle_host(payload, service)
 
     # 2) policy first, no writes involved
     decision = None
@@ -296,21 +335,14 @@ def handle(payload: dict, service, git_branch=current_branch) -> dict | None:
     try:
         short = ({k: mask(str(v))[:300] for k, v in args.items()} if isinstance(args, dict)
                  else {"raw": mask(str(args))[:300]})
-        detail: dict = {"args": short}
+        detail: dict = {"args": short, "agent": agent}
         for k in ("duration_ms", "status"):
             if k in extra:
                 detail[k] = str(extra[k])[:50] if k == "status" else extra[k]
         if decision:
             detail["decision"] = decision["action"]
         service.record_checkpoint(event, session_id=session, tool=tool, detail=detail)
-        if event == "pre_llm_call" and extra.get("user_message") and agent == "operator":
-            text = str(extra["user_message"])
-            last = service.store.conn.execute(
-                "SELECT text FROM messages WHERE kind='operator' AND session_id IS ? ORDER BY id DESC LIMIT 1",
-                (session,)).fetchone()
-            if not last or last[0] != mask(text.replace("\r\n", "\n")):  # fires on every model call of a turn
-                service.record_operator_message(text, session_id=session, demand_id=_host_demand(service, session))
-        elif event == "post_api_request" and _usage(extra.get("usage")) is not None:
+        if event == "post_api_request" and _usage(extra.get("usage")) is not None:
             u = _usage(extra.get("usage")) or {}
             service.record_run(agent, demand_id=demand, session_id=session, provider=extra.get("provider"),
                                model=extra.get("model"), input_tokens=u.get("input_tokens"),

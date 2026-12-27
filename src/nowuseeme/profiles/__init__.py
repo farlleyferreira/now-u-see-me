@@ -107,6 +107,21 @@ AGENTS = {
 }
 
 
+PROFILE_PREFIX = "nusm-"
+
+
+def profile_name(agent: str) -> str:
+    """Runtime profile that hosts one agent: product-agent -> nusm-product."""
+    return PROFILE_PREFIX + agent[: -len("-agent")]
+
+
+def agent_for_profile(profile: str | None) -> str | None:
+    if not profile or not profile.startswith(PROFILE_PREFIX):
+        return None
+    agent = profile[len(PROFILE_PREFIX):] + "-agent"
+    return agent if agent in AGENTS else None
+
+
 def protocol() -> str:
     return resources.files("nowuseeme").joinpath("profiles/_protocol.md").read_text(encoding="utf-8")
 

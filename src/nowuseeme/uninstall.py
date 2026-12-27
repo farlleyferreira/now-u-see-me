@@ -28,6 +28,13 @@ def run(yes: bool, runner=subprocess.run) -> dict:
     if not yes:
         info["done"] = False
         return info
+    try:
+        from . import board
+        board.stop()
+        from .adapters import hermes
+        info["hermes"] = hermes.uninstall(runner=runner)
+    except Exception as exc:  # noqa: BLE001 - removing the data must not depend on the runtime being present
+        info["hermes"] = [f"hermes cleanup skipped: {exc}"]
     db = paths.db_path()
     for p in (db, Path(str(db) + "-wal"), Path(str(db) + "-shm")):
         p.unlink(missing_ok=True)

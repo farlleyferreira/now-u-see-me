@@ -16,13 +16,17 @@ class FakeRunner:
         self.calls = []
         self.results = list(results or [])
         self.config_path = config_path
+        self.default_hooks = "{}\n"
+        self.profiles = " ◆default   claude   running\n  nowuseeme  claude  running\n"
 
     def __call__(self, cmd, **kw):
         self.calls.append((cmd, kw))
-        if cmd[:4] == ["hermes", "-p", "nowuseeme", "config"] and cmd[4] == "path":
+        if cmd[:4] == ["hermes", "-p", "default", "config"] and cmd[4] == "path":
             return subprocess.CompletedProcess(cmd, 0, str(self.config_path) + "\n", "")
+        if cmd[:4] == ["hermes", "-p", "default", "config"] and cmd[4:6] == ["get", "hooks"]:
+            return subprocess.CompletedProcess(cmd, 0, self.default_hooks, "")
         if cmd[:3] == ["hermes", "profile", "list"]:
-            return subprocess.CompletedProcess(cmd, 0, "default\n", "")
+            return subprocess.CompletedProcess(cmd, 0, self.profiles, "")
         if "chat" in cmd:
             rc, out, err = self.results.pop(0)
             return subprocess.CompletedProcess(cmd, rc, out, err)
@@ -51,22 +55,89 @@ class HermesAdapterTest(TempHome):
         self.store.close()
         super().tearDown()
 
-    def test_install_creates_profile_mcp_hooks_and_skills(self):
-        cfg = self.home / "hprof" / "config.yaml"
+    def test_install_agent_profiles_and_default_host(self):
+        cfg = self.home / "hroot" / "config.yaml"
+        (cfg.parent / "profiles" / "nusm-qa" / "skills" / "some-skill").mkdir(parents=True)
         r = FakeRunner(config_path=cfg)
-        steps = hermes.install(runner=r)
+        hermes.install(runner=r)
         cmds = [c for c, _ in r.calls]
-        self.assertIn("profile created", steps)
-        self.assertTrue(any(c[:4] == ["hermes", "profile", "create", "nowuseeme"] for c in cmds))
-        self.assertTrue(any("mcp" in c and "add" in c for c in cmds))
-        hooks = next(json.loads(c[-1]) for c in cmds if c[3:6] == ["config", "set", "hooks"])
-        self.assertEqual(set(hooks), set(hermes.HOOK_EVENTS))
-        self.assertTrue(hooks["pre_tool_call"][0]["fail_closed"])
-        sd = cfg.parent / "skills" / "nowuseeme"
-        self.assertTrue((sd / "now-u-see-me" / "SKILL.md").exists())
-        self.assertEqual(len(list(sd.glob("nusm-*/SKILL.md"))), 9)
+        # the old single profile goes away
+        self.assertIn(["hermes", "profile", "delete", "nowuseeme", "-y"], cmds)
+        # one profile per agent, with its SOUL, MCP server and full hooks
+        created = [c[3] for c in cmds if c[:3] == ["hermes", "profile", "create"]]
+        self.assertEqual(sorted(created), sorted(profiles.profile_name(a) for a in profiles.AGENTS))
+        for a in profiles.AGENTS:
+            p = profiles.profile_name(a)
+            self.assertIn(f"You are `{a}`", (cfg.parent / "profiles" / p / "SOUL.md").read_text(encoding="utf-8"))
+            self.assertTrue(any(c[:5] == ["hermes", "-p", p, "mcp", "add"] and c[5] == "nusm" for c in cmds))
+            hooks = next(json.loads(c[-1]) for c in cmds
+                         if c[:7] == ["hermes", "-p", p, "config", "set", "--force", "hooks"])
+            self.assertEqual(set(hooks), set(hermes.AGENT_HOOK_EVENTS))
+            self.assertTrue(hooks["pre_tool_call"][0]["fail_closed"])
+        self.assertEqual(list((cfg.parent / "profiles" / "nusm-qa" / "skills").iterdir()), [])  # lean
+        # default profile: entry skill, MCP and two narrow hooks, approved in its allowlist
+        self.assertTrue(any(c[:5] == ["hermes", "-p", "default", "mcp", "add"] for c in cmds))
+        host = next(json.loads(c[-1]) for c in cmds
+                    if c[:7] == ["hermes", "-p", "default", "config", "set", "--force", "hooks"])
+        self.assertEqual(set(host), {"pre_tool_call", "pre_llm_call"})
+        import re
+        m = host["pre_tool_call"][0]["matcher"]
+        self.assertTrue(re.fullmatch(m, "mcp__nusm__nusm_post"))  # Hermes uses fullmatch
+        self.assertIsNone(re.fullmatch(m, "terminal"))
+        self.assertIsNone(re.fullmatch(m, "tool_call"))
+        agent_allow = json.loads((cfg.parent / "profiles" / "nusm-qa" / "shell-hooks-allowlist.json")
+                                 .read_text(encoding="utf-8"))
+        self.assertEqual({a["event"] for a in agent_allow["approvals"]}, set(hermes.AGENT_HOOK_EVENTS))
+        allow = json.loads((cfg.parent / "shell-hooks-allowlist.json").read_text(encoding="utf-8"))
+        self.assertEqual({a["event"] for a in allow["approvals"]}, {"pre_tool_call", "pre_llm_call"})
+        skill = (cfg.parent / "skills" / "now-u-see-me" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("{{NUSM}}", skill)
+        self.assertIn(hermes.launcher_path().as_posix(), skill)
         self.assertTrue(hermes.launcher_path().exists())
-        self.assertFalse(any("default" in c and "config" in c for c in cmds))  # never touches other profiles
+
+    def test_install_never_overwrites_foreign_default_hooks(self):
+        cfg = self.home / "hroot" / "config.yaml"
+        r = FakeRunner(config_path=cfg)
+        r.default_hooks = "pre_tool_call:\n  - command: /home/me/my-own-hook.sh\n"
+        steps = hermes.install(runner=r)
+        self.assertFalse(any(c[:4] == ["hermes", "-p", "default", "config"] and "hooks" in c and "set" in c
+                             for c, _ in r.calls))
+        self.assertTrue(any(s.startswith("WARNING") for s in steps))
+
+    def test_install_fails_loudly_when_hermes_refuses(self):
+        cfg = self.home / "hroot" / "config.yaml"
+
+        class Refusing(FakeRunner):
+            def __call__(self, cmd, **kw):
+                if "--force" in cmd:
+                    self.calls.append((cmd, kw))
+                    return subprocess.CompletedProcess(cmd, 1, "", "Cannot set 'hooks'")
+                return super().__call__(cmd, **kw)
+        with self.assertRaises(RuntimeError):
+            hermes.install(runner=Refusing(config_path=cfg))
+
+    def test_uninstall_removes_everything_it_added(self):
+        cfg = self.home / "hroot" / "config.yaml"
+        r = FakeRunner(config_path=cfg)
+        hermes.install(runner=r)
+        r.profiles = "default\n" + "".join(f"  {profiles.profile_name(a)}\n" for a in profiles.AGENTS)
+        r.default_hooks = hermes.hook_command(hermes.launcher_path()).join(["pre_tool_call:\n  - command: ", "\n"])
+        r.calls.clear()
+        hermes.uninstall(runner=r)
+        cmds = [c for c, _ in r.calls]
+        deleted = [c[3] for c in cmds if c[:3] == ["hermes", "profile", "delete"]]
+        self.assertEqual(len(deleted), 9)
+        self.assertIn(["hermes", "-p", "default", "config", "unset", "hooks"], cmds)
+        self.assertFalse((cfg.parent / "skills" / "now-u-see-me").exists())
+        allow = json.loads((cfg.parent / "shell-hooks-allowlist.json").read_text(encoding="utf-8"))
+        self.assertEqual(allow["approvals"], [])
+
+    def test_run_agent_uses_the_agent_profile(self):
+        r = FakeRunner(results=[(0, "done", "")])
+        hermes.run_agent(self.svc, self.did, "security-agent", "scan", runner=r)
+        cmd, kw = r.calls[0]
+        self.assertEqual(cmd[:3], ["hermes", "-p", "nusm-security"])
+        self.assertEqual(kw["cwd"], str(self.home))
 
     def test_run_agent_fresh_session_lean_flags(self):
         r = FakeRunner(results=[(0, "done", "")])
@@ -103,8 +174,11 @@ class OperatorDedupTest(TempHome):
     def test_same_turn_recorded_once(self):
         store = Store(paths.db_path())
         svc = Service(store, flow.load())
+        did = svc.open_demand(svc.register_project("p", "/r"), "t", "operator")
+        svc.bind_host("s", did)
         for _ in range(3):
-            hook.handle({"hook_event_name": "pre_llm_call", "session_id": "s", "extra": {"user_message": "yes"}}, svc)
+            hook.handle({"hook_event_name": "pre_llm_call", "session_id": "s", "profile": "default",
+                         "extra": {"user_message": "yes"}}, svc)
         self.assertEqual(store.conn.execute("SELECT count(*) FROM messages").fetchone()[0], 1)
         store.close()
 

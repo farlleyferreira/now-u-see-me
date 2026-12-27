@@ -41,6 +41,7 @@ class CliTest(TempHome):
 
     def test_hook_cli_blocks_push(self):
         payload = {"hook_event_name": "pre_tool_call", "tool_name": "terminal", "cwd": str(self.home),
+                   "profile": "nusm-developer",
                    "tool_input": {"command": "git push origin main"}}
         r = run_cli("hook", stdin=json.dumps(payload))
         self.assertEqual(r.returncode, 0, r.stderr)
