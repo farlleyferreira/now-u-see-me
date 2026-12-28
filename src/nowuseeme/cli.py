@@ -64,6 +64,10 @@ def _parser() -> argparse.ArgumentParser:
     sp.add_argument("--order-message-id", type=int, required=True)
     sp.add_argument("--actor", default="manager-agent")
     sp.add_argument("--json", action="store_true")
+    sp = sub.add_parser("restart-phase", help="roll back a demand to its previous phase (manager-agent only)")
+    sp.add_argument("demand_id")
+    sp.add_argument("--actor", default="manager-agent")
+    sp.add_argument("--json", action="store_true")
     return p
 
 
@@ -262,6 +266,12 @@ def _run(args) -> int:
         n = svc.delete({"demand_id": args.demand_id}, args.actor, args.order_message_id)
         _out(args, {"demand_id": args.demand_id, "deleted_rows": n},
              f"deleted demand {args.demand_id}: {n} rows removed")
+        return 0
+    if args.cmd == "restart-phase":
+        svc = open_service()
+        prev = svc.restart_phase(args.demand_id, args.actor)
+        _out(args, {"demand_id": args.demand_id, "phase": prev},
+             f"demand {args.demand_id} rolled back to phase {prev!r}")
         return 0
     return 2
 

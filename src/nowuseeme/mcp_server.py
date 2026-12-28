@@ -81,6 +81,10 @@ TOOLS = {
                     "manager-agent only; requires the id of the operator message that ordered the deletion.",
                     _obj(["demand_id", "actor", "order_message_id"],
                          demand_id=S, actor=S, order_message_id=I)),
+    "nusm_restart_phase": ("Roll back the demand to its previous phase (phase rollback for operator corrections). "
+                           "manager-agent only; open demands only. Writes a journal entry "
+                           "{type:restart_phase, from, actor, ts}.",
+                           _obj(["demand_id", "actor"], demand_id=S, actor=S)),
 }
 
 
@@ -143,6 +147,8 @@ def call(svc: Service, name: str, a: dict):
         return {"markdown": report.render_markdown(report.compute(svc.store, a["demand_id"]))}
     if name == "nusm_delete":
         return {"deleted_rows": svc.delete({"demand_id": a["demand_id"]}, a["actor"], a.get("order_message_id"))}
+    if name == "nusm_restart_phase":
+        return {"phase": svc.restart_phase(a["demand_id"], a["actor"])}
     raise KeyError(name)
 
 

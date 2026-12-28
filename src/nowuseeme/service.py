@@ -282,6 +282,32 @@ class Service:
                                       "actor": actor, "created_at": t})])
         return nxt
 
+    def restart_phase(self, demand_id, actor) -> str:
+        """Roll back to the previous phase.  Manager-agent only; open demands only."""
+        if actor != "manager-agent":
+            raise Refused("manager_only", "only manager-agent may restart a phase")
+        d = self._demand(demand_id)
+        if d["status"] != "open":
+            raise Refused("demand_closed", f"demand is {d['status']}; only open demands may have phases restarted")
+        # find the transition that most recently brought us INTO the current phase via a forward advance
+        # (exclude restart_phase transitions so double-restart walks back two distinct phases)
+        row = self._one(
+            "SELECT from_state FROM transitions WHERE demand_id=? AND card_id IS NULL "
+            "AND to_state=? AND from_state IS NOT NULL AND (reason IS NULL OR reason!='restart_phase') "
+            "ORDER BY id DESC LIMIT 1",
+            (demand_id, d["phase"]),
+        )
+        if row is None:
+            raise Refused("no_history", "no previous phase recorded for this demand")
+        prev = row["from_state"]
+        t = now()
+        self._commit("restart_phase", [
+            {"op": "update", "table": "demands", "set": {"phase": prev}, "where": {"id": demand_id}},
+            self._ins("transitions", {"demand_id": demand_id, "from_state": d["phase"], "to_state": prev,
+                                      "actor": actor, "reason": "restart_phase", "created_at": t}),
+        ])
+        return prev
+
     # ---- cards, criteria, evidence --------------------------------------------------------
     def create_card(self, demand_id, level, title, parent_id=None, assignee=None, complexity=None, impact=None,
                     risk=None, risk_dimension=None, justification=None, priority=0, is_evaluation: bool = False) -> str:

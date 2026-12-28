@@ -20,6 +20,7 @@ KIND_TABLES = {
     "criterion": {"criteria"}, "evidence": {"evidence"}, "claim": {"claims"}, "claim_verdicts": {"claims"},
     "run": {"runs"}, "checkpoint": {"checkpoints"}, "session": {"sessions"},
     "deletion": TABLES - {"projects", "sessions", "checkpoints"},
+    "restart_phase": {"demands", "transitions"},
 }
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 
