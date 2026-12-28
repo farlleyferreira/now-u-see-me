@@ -11,6 +11,7 @@ from .store import Store, now
 TABLES = {
     "projects", "demands", "messages", "decisions", "documents", "cards", "criteria", "transitions",
     "evidence", "runs", "claims", "deletions", "checkpoints", "sessions", "card_deps",
+    "atlas_rules", "atlas_tech",
 }
 # Which tables each entry kind may touch (a hand-written journal file cannot delete rows via "message").
 KIND_TABLES = {
@@ -19,7 +20,7 @@ KIND_TABLES = {
     "phase": {"demands", "transitions"}, "card": {"cards"}, "transition": {"cards", "transitions"},
     "criterion": {"criteria"}, "evidence": {"evidence"}, "claim": {"claims"}, "claim_verdicts": {"claims"},
     "run": {"runs"}, "checkpoint": {"checkpoints"}, "session": {"sessions"},
-    "card_dep": {"card_deps"},
+    "card_dep": {"card_deps"}, "atlas": {"atlas_rules", "atlas_tech"},
     "deletion": TABLES - {"projects", "sessions", "checkpoints"},
     "restart_phase": {"demands", "transitions"},
 }

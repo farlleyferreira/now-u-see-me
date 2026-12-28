@@ -35,6 +35,13 @@ TOOLS = {
     "nusm_save_document": ("Save a new version of a document (prd, prd_agent, trd, trd_agent, threat, threat_agent, "
                            "atlas_rules, atlas_tech, summary).", _obj(["demand_id", "kind", "content", "author"],
                                                                       demand_id=S, kind=S, content=S, author=S)),
+    "nusm_save_atlas": ("Save/update the project's atlas stored per project (reused across demands) and "
+                       "saved as the demand's atlas document. kind=atlas_rules entries: {id|rule_id, text, "
+                       "source?}; kind=atlas_tech entries: {name, kind, deps? (list of strings), "
+                       "last_seen_sha?}. Exported as Markdown+HTML via nusm_export_documents.",
+                       _obj(["demand_id", "kind", "entries", "author"], demand_id=S, author=S,
+                            kind={"type": "string", "enum": ["atlas_rules", "atlas_tech"]},
+                            entries={"type": "array", "items": {"type": "object"}})),
     "nusm_decide": ("Record the operator's decision on a gate (prd, trd, summary). actor=operator must cite the "
                     "operator message id that contains the decision; refused otherwise.",
                     _obj(["demand_id", "gate", "verdict", "actor"], demand_id=S, gate=S, actor=S, message_id=I,
@@ -119,6 +126,8 @@ def call(svc: Service, name: str, a: dict):
         return {"track": a["track"]}
     if name == "nusm_save_document":
         return {"version": svc.save_document(a["demand_id"], a["kind"], a["content"], a["author"])}
+    if name == "nusm_save_atlas":
+        return svc.save_atlas(a["demand_id"], a["kind"], a["entries"], a.get("author", "scout-agent"))
     if name == "nusm_decide":
         return {"decision_id": svc.decide(a["demand_id"], a["gate"], a["verdict"], a["actor"], a.get("message_id"),
                                           a.get("condition"), a.get("reason"))}

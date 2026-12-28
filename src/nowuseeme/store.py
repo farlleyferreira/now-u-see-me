@@ -8,7 +8,7 @@ import uuid
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # Upgrades applied in order to databases created by older versions (schema.sql always holds the latest shape).
 _UPGRADES = {
@@ -45,6 +45,27 @@ _UPGRADES = {
         "triggered_by_gate TEXT, "
         "created_at REAL NOT NULL, "
         "finished_at REAL)"
+    ],
+    9: [
+        "CREATE TABLE IF NOT EXISTS atlas_rules("
+        "project_id TEXT NOT NULL, "
+        "rule_id TEXT NOT NULL, "
+        "text TEXT NOT NULL, "
+        "source TEXT NOT NULL DEFAULT '', "
+        "demand_id TEXT, "
+        "updated_at REAL NOT NULL, "
+        "PRIMARY KEY(project_id, rule_id))",
+        "CREATE TABLE IF NOT EXISTS atlas_tech("
+        "project_id TEXT NOT NULL, "
+        "name TEXT NOT NULL, "
+        "kind TEXT NOT NULL, "
+        "deps TEXT NOT NULL DEFAULT '[]', "
+        "last_seen_sha TEXT, "
+        "demand_id TEXT, "
+        "updated_at REAL NOT NULL, "
+        "PRIMARY KEY(project_id, name))",
+        "CREATE INDEX IF NOT EXISTS ix_atlas_rules_demand ON atlas_rules(demand_id)",
+        "CREATE INDEX IF NOT EXISTS ix_atlas_tech_demand ON atlas_tech(demand_id)",
     ],
 }
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from html import escape
 from pathlib import Path
@@ -284,6 +285,57 @@ def render_doc_html(kind: str, content: str) -> str:
 """
 
 
+ATLAS_KINDS = ("atlas_rules", "atlas_tech")
+
+
+def _atlas_cell(value) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ").strip()
+
+
+def render_atlas_markdown(store: Store, project_id: str, kind: str) -> str:
+    """Render one project atlas (atlas_rules or atlas_tech) as pt-BR Markdown from SQLite."""
+    if kind not in ATLAS_KINDS:
+        raise ValueError(f"unknown atlas kind: {kind}")
+    row = store.conn.execute("SELECT name FROM projects WHERE id=?", (project_id,)).fetchone()
+    name = row["name"] if row else project_id
+    if kind == "atlas_rules":
+        rows = store.conn.execute(
+            "SELECT rule_id, text, source FROM atlas_rules WHERE project_id=? ORDER BY rule_id",
+            (project_id,)).fetchall()
+        lines = [f"# Atlas de Regras de Negócio — {name}", ""]
+        if not rows:
+            lines.append("Nenhuma regra registrada.")
+        else:
+            lines.append("## Regras de negócio")
+            lines.append("")
+            for r in rows:
+                src = f" (`{r['source']}`)" if r["source"] else ""
+                lines.append(f"- **{r['rule_id']}** — {r['text']}{src}")
+        return "\n".join(lines) + "\n"
+    rows = store.conn.execute(
+        "SELECT name, kind, deps, last_seen_sha FROM atlas_tech WHERE project_id=? ORDER BY name",
+        (project_id,)).fetchall()
+    lines = [f"# Atlas de Dependências Técnicas — {name}", ""]
+    if not rows:
+        lines.append("Nenhum componente registrado.")
+    else:
+        lines.append("## Componentes")
+        lines.append("")
+        lines.append("| Componente | Tipo | Dependências | Última revisão (SHA) |")
+        lines.append("|---|---|---|---|")
+        for r in rows:
+            try:
+                deps = json.loads(r["deps"] or "[]")
+            except (TypeError, ValueError):
+                deps = []
+            if not isinstance(deps, list):
+                deps = []
+            dep_txt = ", ".join(str(d) for d in deps) or "—"
+            lines.append(f"| {_atlas_cell(r['name'])} | {_atlas_cell(r['kind'])} | "
+                         f"{_atlas_cell(dep_txt)} | {_atlas_cell(r['last_seen_sha'] or '—')} |")
+    return "\n".join(lines) + "\n"
+
+
 def export(store: Store, demand_id: str, project_root: Path) -> list:
     out_dir = export_dir(project_root, demand_id)
     written = []
@@ -303,6 +355,28 @@ def export(store: Store, demand_id: str, project_root: Path) -> list:
         with open(hp, "w", encoding="utf-8", newline="\n") as f:
             f.write(render_doc_html(kind, row["content"]))
         written.append(hp)
+    # Project atlases are reused across demands: export the project's atlas even when this
+    # demand has no atlas document of its own.
+    prow = store.conn.execute("SELECT project_id FROM demands WHERE id=?", (demand_id,)).fetchone()
+    if prow is not None:
+        for kind in ATLAS_KINDS:
+            if any(p.name == f"{kind}.md" for p in written):
+                continue
+            table = "atlas_rules" if kind == "atlas_rules" else "atlas_tech"
+            has = store.conn.execute(f"SELECT 1 FROM {table} WHERE project_id=? LIMIT 1",
+                                     (prow["project_id"],)).fetchone()
+            if not has:
+                continue
+            body = render_atlas_markdown(store, prow["project_id"], kind)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            p = out_dir / f"{kind}.md"
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
+                f.write(f"<!-- nowuseeme: kind={kind} version=0 sha256={_sha(body)} -->\n" + body)
+            written.append(p)
+            hp = out_dir / f"{kind}.html"
+            with open(hp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(render_doc_html(kind, body))
+            written.append(hp)
     out_dir.mkdir(parents=True, exist_ok=True)
     report_path = out_dir / "report.html"
     with open(report_path, "w", encoding="utf-8", newline="\n") as f:

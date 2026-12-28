@@ -17,6 +17,14 @@ HONESTY_RULES = (
 PROJECT_DOC_CHARS = 4000
 
 
+def _deps(raw) -> list:
+    try:
+        value = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    return value if isinstance(value, list) else []
+
+
 NEXT_STEP = {
     ("lean", "interview"): "product-agent: interview; nusm_set_track; save kind=summary; nusm_advance_phase "
                            "(-> summary_review); ask the operator to approve the summary.",
@@ -93,6 +101,19 @@ def build(store: Store, demand_id: str, agent: str, card_id: str | None = None, 
         card for card in all_cards
         if not (card["column_name"] == "planned" and card["id"] in blocked_by_dep)
     ]
+    prow = c.execute("SELECT project_id FROM demands WHERE id=?", (demand_id,)).fetchone()
+    if prow:
+        rules = c.execute(
+            "SELECT rule_id, text, source, demand_id, updated_at FROM atlas_rules "
+            "WHERE project_id=? ORDER BY rule_id", (prow["project_id"],)).fetchall()
+        tech = c.execute(
+            "SELECT name, kind, deps, last_seen_sha, demand_id, updated_at FROM atlas_tech "
+            "WHERE project_id=? ORDER BY name", (prow["project_id"],)).fetchall()
+        if rules or tech:
+            project["atlas"] = {
+                "atlas_rules": [dict(r) for r in rules],
+                "atlas_tech": [{**dict(r), "deps": _deps(r["deps"])} for r in tech],
+            }
     packet["project"] = project
 
     # Skills: inject content of skills matching the agent's role and card type

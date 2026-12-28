@@ -8,7 +8,7 @@ import re
 import zlib
 from collections.abc import Callable
 
-from . import journal, report
+from . import docs_export, journal, report
 from .apply import ApplyError, TransientError
 from .flow import Flow
 from .redact import mask
@@ -198,6 +198,80 @@ class Service:
             "demand_id": demand_id, "kind": kind, "version": version, "content": content,
             "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(), "author": author, "created_at": now()})])
         return version
+
+    def _atlas_normalize(self, kind, entries):
+        if not isinstance(entries, list) or not entries:
+            raise Refused("invalid", "entries must be a non-empty list")
+        normalized = {}
+        for i, item in enumerate(entries):
+            if not isinstance(item, dict):
+                raise Refused("invalid", f"entry {i} must be an object")
+            if kind == "atlas_rules":
+                text = str(item.get("text") or "").strip()
+                if not text:
+                    raise Refused("invalid", f"entry {i} needs a non-empty text")
+                rule_id = str(item.get("rule_id") or item.get("id") or "").strip()
+                if not rule_id:
+                    rule_id = "rul_" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+                source = str(item.get("source") or "").strip()
+                normalized[rule_id] = {"text": text, "source": source}
+            else:
+                name = str(item.get("name") or "").strip()
+                if not name:
+                    raise Refused("invalid", f"entry {i} needs a non-empty name")
+                ckind = str(item.get("kind") or "").strip()
+                if not ckind:
+                    raise Refused("invalid", f"entry {i} needs a non-empty kind")
+                deps = item.get("deps")
+                if deps is None:
+                    deps = []
+                if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
+                    raise Refused("invalid", f"entry {i} deps must be a list of strings")
+                sha = item.get("last_seen_sha")
+                sha = str(sha).strip() if sha else None
+                normalized[name] = {"kind": ckind, "deps": json.dumps(deps, ensure_ascii=False),
+                                    "last_seen_sha": sha}
+        return normalized
+
+    def save_atlas(self, demand_id, kind, entries, author="scout-agent"):
+        """Upsert structured entries into the project's atlas (atlas_rules or atlas_tech) and
+        save the rendered pt-BR Markdown as the demand's latest atlas document."""
+        d = self._demand(demand_id)
+        if d["status"] != "open":
+            raise Refused("closed", f"demand is {d['status']}")
+        if kind not in ("atlas_rules", "atlas_tech"):
+            raise Refused("invalid", "kind must be atlas_rules or atlas_tech")
+        project_id = d["project_id"]
+        normalized = self._atlas_normalize(kind, entries)
+        table = kind
+        id_col = "rule_id" if kind == "atlas_rules" else "name"
+        existing_rows = self.store.conn.execute(
+            f"SELECT * FROM {table} WHERE project_id=?", (project_id,)).fetchall()
+        existing = {r[id_col]: dict(r) for r in existing_rows}
+        ts = now()
+        ops = []
+        added = updated = 0
+        for key, fields in normalized.items():
+            if key in existing:
+                set_fields = dict(fields)
+                if kind == "atlas_tech" and fields.get("last_seen_sha") is None:
+                    set_fields["last_seen_sha"] = existing[key].get("last_seen_sha")
+                ops.append({"op": "update", "table": table,
+                            "set": {**set_fields, "demand_id": demand_id, "updated_at": ts},
+                            "where": {"project_id": project_id, id_col: key}})
+                updated += 1
+            else:
+                row = {"project_id": project_id, id_col: key, **fields,
+                       "demand_id": demand_id, "updated_at": ts}
+                ops.append(self._ins(table, row))
+                added += 1
+        divergences = sorted(set(existing) - set(normalized))
+        if ops:
+            self._commit("atlas", ops)
+        body = docs_export.render_atlas_markdown(self.store, project_id, kind)
+        version = self.save_document(demand_id, kind, body, author)
+        return {"kind": kind, "version": version, "added": added, "updated": updated,
+                "divergences": divergences}
 
     def latest_document(self, demand_id, kind):
         return self._one("SELECT * FROM documents WHERE demand_id=? AND kind=? ORDER BY version DESC LIMIT 1",

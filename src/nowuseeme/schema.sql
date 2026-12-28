@@ -99,6 +99,27 @@ CREATE TABLE IF NOT EXISTS auto_sessions(
   created_at REAL NOT NULL,
   finished_at REAL);
 
+CREATE TABLE IF NOT EXISTS atlas_rules(
+  project_id TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  demand_id TEXT,
+  updated_at REAL NOT NULL,
+  PRIMARY KEY(project_id, rule_id));
+
+CREATE TABLE IF NOT EXISTS atlas_tech(
+  project_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  deps TEXT NOT NULL DEFAULT '[]',
+  last_seen_sha TEXT,
+  demand_id TEXT,
+  updated_at REAL NOT NULL,
+  PRIMARY KEY(project_id, name));
+
 CREATE INDEX IF NOT EXISTS ix_messages_demand ON messages(demand_id, id);
+CREATE INDEX IF NOT EXISTS ix_atlas_rules_demand ON atlas_rules(demand_id);
+CREATE INDEX IF NOT EXISTS ix_atlas_tech_demand ON atlas_tech(demand_id);
 CREATE INDEX IF NOT EXISTS ix_cards_demand ON cards(demand_id);
 CREATE INDEX IF NOT EXISTS ix_transitions_demand ON transitions(demand_id, id);
