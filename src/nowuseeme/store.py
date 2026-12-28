@@ -9,7 +9,7 @@ import uuid
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 # Upgrades applied in order to databases created by older versions (schema.sql always holds the latest shape).
 _UPGRADES = {
@@ -81,6 +81,35 @@ _UPGRADES = {
         "report_html TEXT, "
         "decisions_json TEXT)",
         "CREATE INDEX IF NOT EXISTS ix_cycle_snapshots_demand ON cycle_snapshots(demand_id)",
+    ],
+    11: [
+        "CREATE TABLE IF NOT EXISTS threat_models("
+        "id TEXT PRIMARY KEY, "
+        "demand_id TEXT NOT NULL, "
+        "version INTEGER NOT NULL, "
+        "content TEXT NOT NULL, "
+        "sha256 TEXT NOT NULL, "
+        "author TEXT NOT NULL, "
+        "created_at REAL NOT NULL, "
+        "UNIQUE(demand_id, version))",
+        "CREATE INDEX IF NOT EXISTS ix_threat_models_demand ON threat_models(demand_id)",
+        "CREATE TABLE IF NOT EXISTS security_findings("
+        "id TEXT PRIMARY KEY, "
+        "demand_id TEXT NOT NULL, "
+        "card_id TEXT, "
+        "kind TEXT NOT NULL CHECK (kind IN ('secret','injection','authz','dependency','other')), "
+        "severity TEXT NOT NULL CHECK (severity IN ('critical','high','medium','low')), "
+        "status TEXT NOT NULL CHECK (status IN ('open','resolved','false_positive','accepted','redacted')), "
+        "location TEXT, "
+        "detail TEXT, "
+        "acceptance_by TEXT, "
+        "acceptance_note TEXT, "
+        "evidence_id TEXT, "
+        "created_by TEXT NOT NULL, "
+        "created_at REAL NOT NULL, "
+        "updated_at REAL NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS ix_security_findings_demand ON security_findings(demand_id)",
+        "CREATE INDEX IF NOT EXISTS ix_security_findings_card ON security_findings(card_id)",
     ],
 }
 

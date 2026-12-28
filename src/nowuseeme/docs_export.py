@@ -8,6 +8,7 @@ from html import escape
 from pathlib import Path
 
 from . import report
+from .redact import mask
 from .store import Store
 
 HUMAN_KINDS = ("prd", "trd", "threat", "atlas_rules", "atlas_tech", "summary")
@@ -289,15 +290,19 @@ ATLAS_KINDS = ("atlas_rules", "atlas_tech")
 
 
 def _atlas_cell(value) -> str:
-    return str(value).replace("|", "\\|").replace("\n", " ").strip()
+    return mask(str(value)).replace("|", "\\|").replace("\n", " ").strip()
 
 
 def render_atlas_markdown(store: Store, project_id: str, kind: str) -> str:
-    """Render one project atlas (atlas_rules or atlas_tech) as pt-BR Markdown from SQLite."""
+    """Render one project atlas (atlas_rules or atlas_tech) as pt-BR Markdown from SQLite.
+
+    Defense-in-depth for FINDING-M16: every value is masked again on render, so rows persisted
+    before atlas normalization masked secrets never leak into Markdown or HTML exports.
+    """
     if kind not in ATLAS_KINDS:
         raise ValueError(f"unknown atlas kind: {kind}")
     row = store.conn.execute("SELECT name FROM projects WHERE id=?", (project_id,)).fetchone()
-    name = row["name"] if row else project_id
+    name = mask(str(row["name"])) if row else project_id
     if kind == "atlas_rules":
         rows = store.conn.execute(
             "SELECT rule_id, text, source FROM atlas_rules WHERE project_id=? ORDER BY rule_id",
@@ -309,8 +314,8 @@ def render_atlas_markdown(store: Store, project_id: str, kind: str) -> str:
             lines.append("## Regras de negócio")
             lines.append("")
             for r in rows:
-                src = f" (`{r['source']}`)" if r["source"] else ""
-                lines.append(f"- **{r['rule_id']}** — {r['text']}{src}")
+                src = f" (`{mask(str(r['source']))}`)" if r["source"] else ""
+                lines.append(f"- **{mask(str(r['rule_id']))}** — {mask(str(r['text']))}{src}")
         return "\n".join(lines) + "\n"
     rows = store.conn.execute(
         "SELECT name, kind, deps, last_seen_sha FROM atlas_tech WHERE project_id=? ORDER BY name",
@@ -330,7 +335,7 @@ def render_atlas_markdown(store: Store, project_id: str, kind: str) -> str:
                 deps = []
             if not isinstance(deps, list):
                 deps = []
-            dep_txt = ", ".join(str(d) for d in deps) or "—"
+            dep_txt = ", ".join(mask(str(d)) for d in deps) or "—"
             lines.append(f"| {_atlas_cell(r['name'])} | {_atlas_cell(r['kind'])} | "
                          f"{_atlas_cell(dep_txt)} | {_atlas_cell(r['last_seen_sha'] or '—')} |")
     return "\n".join(lines) + "\n"

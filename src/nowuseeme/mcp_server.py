@@ -6,7 +6,7 @@ import os
 import sys
 import traceback
 
-from . import __version__, claims, context, docs_export, report
+from . import __version__, claims, context, docs_export, report, security
 from .service import Refused, Service
 
 S = {"type": "string"}
@@ -98,6 +98,26 @@ TOOLS = {
     "nusm_add_card_dep": ("Register a dependency between two cards in the same demand. The card_id card will not "
                           "appear in context.cards (planned) until depends_on is done. Cycle detection is enforced.",
                           _obj(["card_id", "depends_on"], card_id=S, depends_on=S)),
+    "nusm_save_threat_model": ("Save a versioned STRIDE-lite threat model (stores a row in threat_models and saves "
+                               "the pt-BR document kind=threat). entries: {category: spoofing|tampering|repudiation|"
+                               "information_disclosure|denial_of_service|elevation_of_privilege, threat, mitigation, "
+                               "severity: critical|high|medium|low, boundary?, acceptance?, accepted_by?}. "
+                               "Secret-shaped values are masked before storage.",
+                               _obj(["demand_id", "entries"], demand_id=S, author=S,
+                                    entries={"type": "array", "items": {"type": "object"}})),
+    "nusm_add_security_finding": ("Record a security finding (security-agent only). detail/location are masked "
+                                  "before storage. Open critical/high findings block security -> qa; medium/low are "
+                                  "suggestions or require a registered acceptance.",
+                                  _obj(["demand_id", "kind", "severity", "detail", "actor"],
+                                       demand_id=S, card_id=S, location=S, detail=S, actor=S,
+                                       kind={"type": "string", "enum": list(security.FINDING_KINDS)},
+                                       severity={"type": "string", "enum": list(security.SEVERITIES)})),
+    "nusm_triage_finding": ("Triage a security/secret finding. status=open|resolved|false_positive|accepted|redacted. "
+                            "resolved requires evidence_id; accepted (owner acceptance) requires accepted_by and "
+                            "note; secret findings triage with redacted/false_positive/accepted.",
+                            _obj(["finding_id", "status", "actor"], finding_id=S, actor=S, accepted_by=S, note=S,
+                                 evidence_id=S,
+                                 status={"type": "string", "enum": list(security.FINDING_STATUSES)})),
 }
 
 
@@ -170,6 +190,15 @@ def call(svc: Service, name: str, a: dict):
     if name == "nusm_add_card_dep":
         svc.add_card_dep(a["card_id"], a["depends_on"])
         return {"card_id": a["card_id"], "depends_on": a["depends_on"]}
+    if name == "nusm_save_threat_model":
+        return svc.save_threat_model(a["demand_id"], a["entries"], a.get("author", "security-agent"))
+    if name == "nusm_add_security_finding":
+        return {"finding_id": svc.add_security_finding(
+            a["demand_id"], a["kind"], a["severity"], a["detail"], a["actor"],
+            a.get("card_id"), a.get("location"))}
+    if name == "nusm_triage_finding":
+        return svc.triage_finding(a["finding_id"], a["status"], a["actor"], a.get("accepted_by"),
+                                  a.get("note"), a.get("evidence_id"))
     raise KeyError(name)
 
 

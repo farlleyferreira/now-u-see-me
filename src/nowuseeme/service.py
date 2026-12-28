@@ -8,7 +8,7 @@ import re
 import zlib
 from collections.abc import Callable
 
-from . import docs_export, journal, report
+from . import docs_export, journal, report, security
 from .apply import ApplyError, TransientError
 from .flow import Flow
 from .redact import mask
@@ -20,7 +20,7 @@ _MENTION = re.compile(r"@([a-z]+(?:-[a-z]+)*-agent)\b")
 APPROVED = ("approved", "approved_with_condition")
 VERDICTS = ("approved", "rejected", "approved_with_condition")
 DEMAND_TABLES = ("messages", "decisions", "documents", "cards", "criteria", "transitions", "evidence", "runs",
-                 "claims", "cycle_snapshots")
+                 "claims", "cycle_snapshots", "threat_models", "security_findings")
 MESSAGE_KINDS = ("message", "consult", "intervention", "handoff", "system")
 LEVELS = ("epic", "task", "subtask")
 SCORES = (None, "low", "medium", "high")
@@ -210,19 +210,20 @@ class Service:
             if not isinstance(item, dict):
                 raise Refused("invalid", f"entry {i} must be an object")
             if kind == "atlas_rules":
-                text = str(item.get("text") or "").strip()
+                # FINDING-M16 (AC-12): mask secret-shaped values before they reach atlas_rules/documents/context.
+                text = mask(str(item.get("text") or "").strip())
                 if not text:
                     raise Refused("invalid", f"entry {i} needs a non-empty text")
-                rule_id = str(item.get("rule_id") or item.get("id") or "").strip()
+                rule_id = mask(str(item.get("rule_id") or item.get("id") or "").strip())
                 if not rule_id:
                     rule_id = "rul_" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-                source = str(item.get("source") or "").strip()
+                source = mask(str(item.get("source") or "").strip())
                 normalized[rule_id] = {"text": text, "source": source}
             else:
-                name = str(item.get("name") or "").strip()
+                name = mask(str(item.get("name") or "").strip())
                 if not name:
                     raise Refused("invalid", f"entry {i} needs a non-empty name")
-                ckind = str(item.get("kind") or "").strip()
+                ckind = mask(str(item.get("kind") or "").strip())
                 if not ckind:
                     raise Refused("invalid", f"entry {i} needs a non-empty kind")
                 deps = item.get("deps")
@@ -230,6 +231,7 @@ class Service:
                     deps = []
                 if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
                     raise Refused("invalid", f"entry {i} deps must be a list of strings")
+                deps = [mask(d) for d in deps]
                 sha = item.get("last_seen_sha")
                 sha = str(sha).strip() if sha else None
                 normalized[name] = {"kind": ckind, "deps": json.dumps(deps, ensure_ascii=False),
@@ -275,6 +277,80 @@ class Service:
         version = self.save_document(demand_id, kind, body, author)
         return {"kind": kind, "version": version, "added": added, "updated": updated,
                 "divergences": divergences}
+
+    def save_threat_model(self, demand_id, entries, author="security-agent"):
+        """Store a versioned STRIDE-lite threat model and save its pt-BR Markdown as kind=threat."""
+        d = self._demand(demand_id)
+        if d["status"] != "open":
+            raise Refused("closed", f"demand is {d['status']}")
+        try:
+            normalized = security.normalize_threat_entries(entries)
+        except ValueError as exc:
+            raise Refused("invalid", str(exc)) from exc
+        content = json.dumps(normalized, ensure_ascii=False)
+        row = self._one("SELECT coalesce(max(version), 0) FROM threat_models WHERE demand_id=?", (demand_id,))
+        version = row[0] + 1
+        self._commit("threat_model", [self._ins("threat_models", {
+            "id": new_id("thm"), "demand_id": demand_id, "version": version, "content": content,
+            "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(), "author": author,
+            "created_at": now()})])
+        body = security.render_threat_model_markdown(normalized, title=d["title"] or "")
+        doc_version = self.save_document(demand_id, "threat", body, author)
+        counts = {sev: sum(1 for e in normalized if e["severity"] == sev) for sev in security.SEVERITIES}
+        return {"version": version, "document_version": doc_version, "threats": len(normalized),
+                "severity_counts": counts}
+
+    def add_security_finding(self, demand_id, kind, severity, detail, actor, card_id=None, location=None):
+        """Record a structured security finding (masked). Only security-agent records findings."""
+        self._demand(demand_id)
+        if actor != "security-agent":
+            raise Refused("wrong_role", "security findings are recorded by security-agent")
+        self._choice("kind", kind, security.FINDING_KINDS)
+        self._choice("severity", severity, security.SEVERITIES)
+        if card_id is not None and self._card(card_id)["demand_id"] != demand_id:
+            raise Refused("invalid", "card belongs to another demand")
+        detail = mask(str(detail or "").strip())
+        if not detail:
+            raise Refused("invalid", "detail is required")
+        location = mask(str(location or "").strip()) or None
+        fid = new_id("fnd")
+        t = now()
+        self._commit("finding", [self._ins("security_findings", {
+            "id": fid, "demand_id": demand_id, "card_id": card_id, "kind": kind, "severity": severity,
+            "status": "open", "location": location, "detail": detail, "acceptance_by": None,
+            "acceptance_note": None, "evidence_id": None, "created_by": actor,
+            "created_at": t, "updated_at": t})])
+        return fid
+
+    def triage_finding(self, finding_id, status, actor, accepted_by=None, note=None, evidence_id=None):
+        """Triage a finding. resolved requires evidence; accepted requires accepted_by and note."""
+        if actor not in security.FINDING_ACTORS:
+            raise Refused("wrong_role", f"{actor} cannot triage security findings")
+        self._choice("status", status, security.FINDING_STATUSES)
+        row = self._one("SELECT * FROM security_findings WHERE id=?", (finding_id,))
+        if row is None:
+            raise Refused("invalid", f"no finding {finding_id}")
+        accepted_by = mask(str(accepted_by or "").strip()) or None
+        note = mask(str(note or "").strip()) or None
+        if status == "accepted":
+            if not accepted_by:
+                raise Refused("acceptance_required", "accepted status needs accepted_by (owner)")
+            if not note:
+                raise Refused("acceptance_required", "accepted status needs a recorded acceptance note")
+        if evidence_id:
+            ev = self._one("SELECT demand_id, card_id FROM evidence WHERE id=?", (evidence_id,))
+            if ev is None or ev["demand_id"] != row["demand_id"]:
+                raise Refused("missing_evidence", "the evidence does not exist or belongs to another demand")
+            if row["card_id"] and ev["card_id"] and ev["card_id"] != row["card_id"]:
+                raise Refused("missing_evidence", "the evidence belongs to another card")
+        elif status == "resolved":
+            raise Refused("missing_evidence", "resolved status needs evidence")
+        self._commit("finding_triage", [{
+            "op": "update", "table": "security_findings",
+            "set": {"status": status, "acceptance_by": accepted_by, "acceptance_note": note,
+                    "evidence_id": evidence_id, "updated_at": now()},
+            "where": {"id": finding_id}}])
+        return {"finding_id": finding_id, "status": status}
 
     def latest_document(self, demand_id, kind):
         return self._one("SELECT * FROM documents WHERE demand_id=? AND kind=? ORDER BY version DESC LIMIT 1",
@@ -517,6 +593,14 @@ class Service:
                     raise Refused("missing_evidence", "a security scan of this delivery is required before QA")
                 if ev.get("finding_blocking", 0) > ev.get("finding_resolved", 0):
                     raise Refused("missing_evidence", "a blocking security finding is still open")
+                # Severity policy (AC-12): open critical/high structured findings block security -> qa.
+                open_high = self._one(
+                    "SELECT count(*) FROM security_findings WHERE demand_id=? AND (card_id=? OR card_id IS NULL) "
+                    "AND status='open' AND severity IN ('critical','high')",
+                    (card["demand_id"], card_id))[0]
+                if open_high:
+                    raise Refused("security_finding_open",
+                                  f"{open_high} open high/critical security finding(s) block this card")
             if frm == "qa":
                 crit = self.store.conn.execute("SELECT status FROM criteria WHERE card_id=?", (card_id,)).fetchall()
                 if not crit or any(c[0] != "verified" for c in crit):

@@ -38,11 +38,23 @@ For each changed file or feature, check:
 | Medium | Record as suggestion; card may proceed to qa |
 | Low | Record as suggestion; card proceeds |
 
+Policy is enforced by code: record structured findings with
+`nusm_add_security_finding(demand_id, kind, severity, detail, actor="security-agent", card_id=..., location=...)`
+(detail/location masked before storage). Open `critical`/`high` findings block `security -> qa`
+(`security_finding_open`); `medium`/`low` never block. Triage with
+`nusm_triage_finding(finding_id, status, actor, accepted_by, note, evidence_id)`: `resolved` needs
+`evidence_id`; `accepted` (owner acceptance) needs `accepted_by` and `note`; secret triage uses
+`redacted` / `false_positive` / `accepted`. See `docs/security/severity-policy.md` and
+`docs/security/secret-scanning-triage.md`.
+
 ## Secret scanning
 
 - Never print a secret in the thread, even as an example.
 - If a secret is found in code: HIGH finding, block to dev.
 - If found in tests: HIGH if it looks real; LOW if obviously fake.
+- Scan with `now-u-see-me secret-scan <path> [--json]` (masked output only: `***` + fingerprint).
+- Threat model: `nusm_save_threat_model(demand_id, entries, author="security-agent")` stores versioned
+  STRIDE-lite entries in `threat_models` and saves the pt-BR document `kind=threat`.
 
 ## Evidence recording
 

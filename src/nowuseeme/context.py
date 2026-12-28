@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+from . import security
+from .redact import mask, mask_obj
 from .skills_router import route as _route_skills
 from .store import Store
 
@@ -111,9 +113,24 @@ def build(store: Store, demand_id: str, agent: str, card_id: str | None = None, 
             "WHERE project_id=? ORDER BY name", (prow["project_id"],)).fetchall()
         if rules or tech:
             project["atlas"] = {
-                "atlas_rules": [dict(r) for r in rules],
-                "atlas_tech": [{**dict(r), "deps": _deps(r["deps"])} for r in tech],
+                "atlas_rules": [{**dict(r), "rule_id": mask(str(r["rule_id"])),
+                                 "text": mask(str(r["text"])), "source": mask(str(r["source"]))}
+                                for r in rules],
+                "atlas_tech": [{**dict(r), "name": mask(str(r["name"])), "kind": mask(str(r["kind"])),
+                                "deps": [mask(str(d)) for d in _deps(r["deps"])]} for r in tech],
             }
+    tm = c.execute("SELECT version, content, sha256, author, created_at FROM threat_models "
+                   "WHERE demand_id=? ORDER BY version DESC LIMIT 1", (demand_id,)).fetchone()
+    if tm:
+        try:
+            entries = json.loads(tm["content"])
+        except (TypeError, ValueError):
+            entries = []
+        project["threat_model"] = {
+            "version": tm["version"], "sha256": tm["sha256"], "author": tm["author"],
+            "entries": mask_obj(entries) if isinstance(entries, list) else [],
+        }
+    project["security_policy"] = {s: security.SEVERITY_POLICY[s] for s in security.SEVERITIES}
     packet["project"] = project
 
     # Skills: inject content of skills matching the agent's role and card type
@@ -136,6 +153,12 @@ def build(store: Store, demand_id: str, agent: str, card_id: str | None = None, 
                 task["parent_title"] = parent[0] if parent else None
             task["criteria"] = [dict(r) for r in c.execute(
                 "SELECT id, source, text, status FROM criteria WHERE card_id=? ORDER BY updated_at", (card_id,))]
+            findings = c.execute(
+                "SELECT id, kind, severity, status, location, detail, acceptance_by, acceptance_note, "
+                "evidence_id, created_by, created_at, updated_at FROM security_findings "
+                "WHERE demand_id=? AND (card_id=? OR card_id IS NULL) ORDER BY created_at, id",
+                (demand_id, card_id)).fetchall()
+            task["security_findings"] = [mask_obj(dict(r)) for r in findings]
     task["conditions"] = [r[0] for r in c.execute(
         "SELECT condition FROM decisions WHERE demand_id=? AND verdict='approved_with_condition' ORDER BY created_at",
         (demand_id,))]

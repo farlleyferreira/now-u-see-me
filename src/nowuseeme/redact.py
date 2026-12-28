@@ -10,16 +10,18 @@ import re
 MASK = "***"
 _B = r"(?<![A-Za-z0-9_\-])"  # a token starts at a boundary, so 'risk-…' or 'task-…' never match
 
-_TOKEN_PATTERNS = [
-    re.compile(_B + r"sk-ant-[A-Za-z0-9_\-]{16,}"),
-    re.compile(_B + r"sk-(?:proj-)?[A-Za-z0-9]{20,}"),
-    re.compile(_B + r"gh[pousr]_[A-Za-z0-9]{20,}"),
-    re.compile(_B + r"github_pat_[A-Za-z0-9_]{20,}"),
-    re.compile(_B + r"xox[abprs]-[A-Za-z0-9\-]{10,}"),
-    re.compile(_B + r"AKIA[0-9A-Z]{16}"),
-    re.compile(_B + r"AIza[0-9A-Za-z_\-]{30,}"),
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
+SECRET_PATTERNS = [
+    ("anthropic_key", re.compile(_B + r"sk-ant-[A-Za-z0-9_\-]{16,}")),
+    ("openai_key", re.compile(_B + r"sk-(?:proj-)?[A-Za-z0-9]{20,}")),
+    ("github_token", re.compile(_B + r"gh[pousr]_[A-Za-z0-9]{20,}")),
+    ("github_pat", re.compile(_B + r"github_pat_[A-Za-z0-9_]{20,}")),
+    ("slack_token", re.compile(_B + r"xox[abprs]-[A-Za-z0-9\-]{10,}")),
+    ("aws_access_key", re.compile(_B + r"AKIA[0-9A-Z]{16}")),
+    ("google_api_key", re.compile(_B + r"AIza[0-9A-Za-z_\-]{30,}")),
+    ("private_key_block",
+     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----")),
 ]
+_TOKEN_PATTERNS = [pat for _, pat in SECRET_PATTERNS]
 # KEY=value / KEY: value where KEY names a secret. 'max_tokens' or 'token_count' do not match.
 _ASSIGN = re.compile(
     r"(?i)(?<![A-Za-z0-9])((?:[A-Za-z0-9]+[_-])*(?:password|passwd|pwd|secret|api[_-]?key|apikey|"
@@ -35,6 +37,34 @@ def mask(text: str) -> str:
     for pat in _TOKEN_PATTERNS:
         out = pat.sub(MASK, out)
     out = _ASSIGN.sub(lambda m: m.group(1) + m.group(2) + m.group(3) + MASK, out)
+    return out
+
+
+def find_secret_spans(text: str) -> list[tuple[str, int, str]]:
+    """Return (pattern_name, start_offset, masked_excerpt) for each secret occurrence.
+
+    The raw secret is never part of the result; callers may store only the masked excerpt.
+    """
+    if not text or not isinstance(text, str):
+        return []
+    spans: list[tuple[int, int, str, str]] = []
+    for name, pat in SECRET_PATTERNS:
+        for m in pat.finditer(text):
+            spans.append((m.start(), m.end(), name, MASK))
+    for m in _URL_CRED.finditer(text):
+        spans.append((m.start(), m.end(), "url_credentials", mask(m.group(0))))
+    for m in _ASSIGN.finditer(text):
+        spans.append((m.start(), m.end(), "secret_assignment", mask(m.group(0))))
+    spans.sort(key=lambda s: (s[0], -(s[1] - s[0])))
+    out: list[tuple[str, int, str]] = []
+    last_end = -1
+    seen_start: set[int] = set()
+    for start, end, name, excerpt in spans:
+        if start in seen_start or start < last_end:
+            continue
+        seen_start.add(start)
+        last_end = end
+        out.append((name, start, excerpt))
     return out
 
 

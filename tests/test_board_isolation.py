@@ -23,8 +23,8 @@ from tests.support import SRC, TempHome
 class SchemaMigrationTest(TempHome):
     """M-01: board_sessions table created by migration."""
 
-    def test_schema_version_is_10(self):
-        self.assertEqual(SCHEMA_VERSION, 10)
+    def test_schema_version_is_11(self):
+        self.assertEqual(SCHEMA_VERSION, 11)
 
     def test_board_sessions_table_exists_after_migration(self):
         store = Store(paths.db_path())
@@ -78,7 +78,7 @@ class SchemaMigrationTest(TempHome):
         ).fetchall()
         version = store.schema_version()
         store.close()
-        self.assertEqual(version, 10)
+        self.assertEqual(version, 11)
         self.assertEqual(len(rows), 1)
 
     def test_migration_is_reversible_backup_created(self):

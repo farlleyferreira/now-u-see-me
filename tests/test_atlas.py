@@ -10,8 +10,8 @@ from tests.support import TempHome
 
 
 class AtlasSchemaMigrationTest(TempHome):
-    def test_schema_version_is_10(self):
-        self.assertEqual(SCHEMA_VERSION, 10)
+    def test_schema_version_is_11(self):
+        self.assertEqual(SCHEMA_VERSION, 11)
 
     def test_tables_and_columns_exist(self):
         store = Store(paths.db_path())
@@ -37,7 +37,7 @@ class AtlasSchemaMigrationTest(TempHome):
         backups = self.home / "backups"
         store = Store(db, backup_dir=backups)
         try:
-            self.assertEqual(store.schema_version(), 10)
+            self.assertEqual(store.schema_version(), 11)
             names = {r[0] for r in store.conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("atlas_rules", names)
@@ -66,7 +66,7 @@ class AtlasSchemaMigrationTest(TempHome):
         store.close()
         store = Store(db)
         try:
-            self.assertEqual(store.schema_version(), 10)
+            self.assertEqual(store.schema_version(), 11)
             names = {r[0] for r in store.conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("atlas_rules", names)

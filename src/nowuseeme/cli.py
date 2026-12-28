@@ -42,6 +42,11 @@ def _parser() -> argparse.ArgumentParser:
                                               "docs/now-u-see-me/history/<demand_id>/")
     sp.add_argument("--demand", help="exporta apenas o ciclo desta demanda")
     sp.add_argument("--json", action="store_true")
+    sp = sub.add_parser("secret-scan", help="varre arquivo ou diretório em busca de segredos; "
+                                            "a saída é sempre mascarada (nunca imprime o segredo) — "
+                                            "exit 0 limpo, 1 achou")
+    sp.add_argument("path", help="arquivo ou diretório a varrer")
+    sp.add_argument("--json", action="store_true")
     sp = sub.add_parser("backup")
     sp.add_argument("--dest")
     sp.add_argument("--json", action="store_true")
@@ -274,6 +279,20 @@ def _run(args) -> int:
         for f in docs_export.export(svc.store, args.demand_id, Path(args.root)):
             print(f)
         return 0
+    if args.cmd == "secret-scan":
+        from . import security
+        res = security.scan_path(args.path)
+        findings = res["findings"]
+        if not findings:
+            text = f"Nenhum segredo encontrado em {res['scanned']} arquivo(s) de {args.path}."
+        else:
+            lines = [f"{len(findings)} possível(is) segredo(s) encontrado(s) em {args.path} (mascarados):"]
+            for f in findings:
+                lines.append(f"- [{f['severity']}] {f['pattern']} em {f['path']}:{f['line']}:{f['column']} "
+                             f"(fingerprint {f['fingerprint']}): {f['redacted']}")
+            text = "\n".join(lines)
+        _out(args, res, text)
+        return 0 if not findings else 1
     if args.cmd == "backup":
         from pathlib import Path
         open_service().store.close()

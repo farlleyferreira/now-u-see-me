@@ -119,6 +119,32 @@ CREATE TABLE IF NOT EXISTS atlas_tech(
   updated_at REAL NOT NULL,
   PRIMARY KEY(project_id, name));
 
+CREATE TABLE IF NOT EXISTS threat_models(
+  id TEXT PRIMARY KEY,
+  demand_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  author TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  UNIQUE(demand_id, version));
+
+CREATE TABLE IF NOT EXISTS security_findings(
+  id TEXT PRIMARY KEY,
+  demand_id TEXT NOT NULL,
+  card_id TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('secret','injection','authz','dependency','other')),
+  severity TEXT NOT NULL CHECK (severity IN ('critical','high','medium','low')),
+  status TEXT NOT NULL CHECK (status IN ('open','resolved','false_positive','accepted','redacted')),
+  location TEXT,
+  detail TEXT,
+  acceptance_by TEXT,
+  acceptance_note TEXT,
+  evidence_id TEXT,
+  created_by TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL);
+
 CREATE TABLE IF NOT EXISTS cycle_snapshots(
   id TEXT PRIMARY KEY,
   demand_id TEXT NOT NULL REFERENCES demands(id),
@@ -130,6 +156,9 @@ CREATE TABLE IF NOT EXISTS cycle_snapshots(
 
 CREATE INDEX IF NOT EXISTS ix_messages_demand ON messages(demand_id, id);
 CREATE INDEX IF NOT EXISTS ix_cycle_snapshots_demand ON cycle_snapshots(demand_id);
+CREATE INDEX IF NOT EXISTS ix_threat_models_demand ON threat_models(demand_id);
+CREATE INDEX IF NOT EXISTS ix_security_findings_demand ON security_findings(demand_id);
+CREATE INDEX IF NOT EXISTS ix_security_findings_card ON security_findings(card_id);
 CREATE INDEX IF NOT EXISTS ix_atlas_rules_demand ON atlas_rules(demand_id);
 CREATE INDEX IF NOT EXISTS ix_atlas_tech_demand ON atlas_tech(demand_id);
 CREATE INDEX IF NOT EXISTS ix_cards_demand ON cards(demand_id);
