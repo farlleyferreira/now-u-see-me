@@ -1,12 +1,48 @@
 """Cycle report: every number is computed from the database by code. Missing data renders as '—'."""
 from __future__ import annotations
 
+import json
+import zlib
 from collections import defaultdict
 from html import escape
 
 from .store import Store
 
 DASH = "—"
+
+LEARNING_KIND = "learning_opportunities"
+# key in the stored JSON, pt-BR label (HTML), English label (markdown)
+LEARNING_SECTIONS = (
+    ("went_well", "O que foi bem", "What went well"),
+    ("went_badly", "O que foi mal", "What went poorly"),
+    ("recommendations", "O que mudar na próxima demanda", "What to change in the next demand"),
+)
+
+
+def parse_learning(text: str) -> dict:
+    """Validate the learning_opportunities JSON: {went_well, went_badly, recommendations} of strings."""
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("content must be a JSON object")
+    out: dict = {}
+    for key, _, _ in LEARNING_SECTIONS:
+        items = data.get(key)
+        if not isinstance(items, list) or not all(isinstance(x, str) and x.strip() for x in items):
+            raise ValueError(f"{key} must be a list of non-empty strings")
+        out[key] = [x.strip() for x in items]
+    return out
+
+
+def _latest_learning(store: Store, demand_id: str):
+    row = store.conn.execute(
+        "SELECT data FROM evidence WHERE demand_id=? AND kind=? ORDER BY created_at DESC LIMIT 1",
+        (demand_id, LEARNING_KIND)).fetchone()
+    if row is None:
+        return None
+    try:
+        return parse_learning(zlib.decompress(row[0]).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, zlib.error):
+        return None
 
 PHASE_LABELS = {
     "interview": "Entrevista", "prd_review": "Aprovação do PRD", "assessment": "Avaliação",
@@ -76,6 +112,7 @@ def compute(store: Store, demand_id: str) -> dict:
         "operational_failures": fails.get("operational_failure", 0) if runs else None,
         "quality_failures": dev_qa + sec_ret,  # rework: cards sent back to dev by QA or security
         "by_proxy_decisions": proxy,
+        "learning": _latest_learning(store, demand_id),
     }
 
 
@@ -113,7 +150,14 @@ def render_markdown(data: dict) -> str:
         out.append(f"| {agent} | {v['calls']} | {_fmt(v['input'])} | {_fmt(v['output'])} | {_fmt(v['cache_read'])} | {_fmt(v['cache_write'])} |")
     if not data["tokens"]:
         out.append(f"| {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
-    out += ["", "## Methodology & limitations", "",
+    learning = data.get("learning") or {}
+    out += ["", "## Learning opportunities", ""]
+    for key, _, en in LEARNING_SECTIONS:
+        out.append(f"### {en}")
+        items = learning.get(key) or []
+        out += [f"- {item}" for item in items] if items else [f"- {DASH}"]
+        out.append("")
+    out += ["## Methodology & limitations", "",
             "- Every number above is computed by code from the Now U See Me database; no model estimates numbers.",
             "- `—` means there is no data, not zero.",
             "- Verified claims only cover statements the agents registered; unregistered statements are not measured.",
@@ -178,6 +222,13 @@ def render_html(data: dict) -> str:
     ]
     metric_items = "".join(
         f"<li><span>{label}</span><strong class=\"num\">{value}</strong></li>" for label, value in metrics)
+
+    learning = data.get("learning") or {}
+    learning_html = ""
+    for key, label, _ in LEARNING_SECTIONS:
+        items = learning.get(key) or []
+        entries = "".join(f"<li>{_esc(item)}</li>" for item in items) if items else f"<li>{DASH}</li>"
+        learning_html += f"<h3>{_esc(label)}</h3><ul class=\"notes\">{entries}</ul>"
 
     return f"""<!doctype html>
 <html lang="pt-BR">
@@ -267,6 +318,10 @@ def render_html(data: dict) -> str:
         <tbody>{token_rows}</tbody>
       </table>
     </div>
+  </section>
+  <section class="card">
+    <h2>Oportunidades de aprendizado</h2>
+    {learning_html}
   </section>
   <section class="card">
     <h2>Metodologia e limitações</h2>

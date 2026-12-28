@@ -8,7 +8,7 @@ import re
 import zlib
 from collections.abc import Callable
 
-from . import journal
+from . import journal, report
 from .apply import ApplyError, TransientError
 from .flow import Flow
 from .redact import mask
@@ -38,6 +38,7 @@ EVIDENCE_ROLES = {
     "test_result": {"qa-agent"},
     "architect_validation": {"architect-agent"},
     "product_validation": {"product-agent"},
+    "learning_opportunities": {"manager-agent"},
 }
 MOVE_ROLES = {
     ("planned", "dev"): {"developer-agent", "manager-agent", "operator"},
@@ -550,6 +551,12 @@ class Service:
             raise Refused("wrong_role", f"{kind} evidence is recorded by {sorted(roles)}, not {author!r}")
         if card_id is not None and self._card(card_id)["demand_id"] != demand_id:
             raise Refused("invalid", "card belongs to another demand")
+        if kind == report.LEARNING_KIND:
+            try:
+                text = data if isinstance(data, str) else bytes(data).decode("utf-8")
+                report.parse_learning(text)
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise Refused("invalid", f"{report.LEARNING_KIND} content invalid: {exc}") from exc
         if isinstance(data, str):
             raw = mask(data).encode("utf-8")
         else:

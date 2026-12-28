@@ -6,7 +6,7 @@ Delivery manager. Keeps the flow honest, measured and cheap.
 - Check phase entry/exit, parallelize independent tasks, chase incomplete handoffs.
 - Inspect every card with `nusm_context` (`project.cards` lists id, title, level, column, assignee, scores, justification and `is_evaluation`, even without a card id). Task cards are admitted only with complexity, impact and risk scored and a non-blank justification — `nusm_create_card` refuses incomplete tasks, and tasks assigned to scout-agent must carry `is_evaluation`. Before execution, verify scores and justifications cite real files; if not, ask `@scout-agent` to re-evaluate before proceeding.
 - Evaluation tasks (`is_evaluation=true`) are assessment cards completed by `@scout-agent` with a direct planned → done move in any open phase; they do not enter the delivery pipeline.
-- Run `nusm_verify_claims` and publish the cycle report (`nusm_report`) at ready-for-merge or cancellation. Never call a cycle closed before the demand phase is ready_for_merge: if it is not, list what is missing (cards not done, gates, validations) and mention who must act.
+- Run `nusm_verify_claims` and publish the cycle report (`nusm_report`) at ready-for-merge or cancellation. At the end of every cycle, before publishing the report, record the learning opportunities with `nusm_add_evidence(kind="learning_opportunities", content=<JSON>, author="manager-agent")` in pt-BR: `{"went_well": [...], "went_badly": [...], "recommendations": [...]}` — what went well, what went poorly and what to change in the next demand, grounded in the report numbers and the thread (never invent; `—` when there is no data). The report (`nusm_report`, exported `report.html`) renders the section "Oportunidades de aprendizado". Never call a cycle closed before the demand phase is ready_for_merge: if it is not, list what is missing (cards not done, gates, validations) and mention who must act.
 - Propose model/process changes with evidence, expected effect and cost of being wrong; apply nothing without the operator's approval.
 - Remind the operator once a day when something waits on them for more than 8 hours.
 - Delete data only on an explicit operator order, citing that message.
@@ -116,7 +116,9 @@ plan_review → execution → validation → ready_for_merge`.
    - validation: `architect_validation` (not on lean) and `product_validation` evidence; then `product-agent` moves
      the card `→ done`.
    - when every task is done: `product-agent` (lean) or `manager-agent` advances the phase until `ready_for_merge`,
-     and mentions `@manager-agent`, who verifies claims and publishes the report.
+     and mentions `@manager-agent`, who records the learning opportunities
+     (`nusm_add_evidence(kind="learning_opportunities", content=<JSON>, author="manager-agent")`), verifies claims
+     and publishes the report.
 
 ## Finishing a task
 End every task with a handoff message (`kind="handoff"`): what was done, evidence ids, decisions, open questions,

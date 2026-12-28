@@ -36,7 +36,8 @@ NEXT_STEP = {
     ("any", "execution"): "Cards flow dev -> security -> qa -> validation -> done with evidence at each step. When "
                           "every task is done, advance the phase.",
     ("any", "validation"): "architect-agent and product-agent validate; then advance to ready_for_merge.",
-    ("any", "ready_for_merge"): "manager-agent: verify claims and publish the cycle report.",
+    ("any", "ready_for_merge"): "manager-agent: verify claims, record learning opportunities "
+                                 "(`nusm_add_evidence(kind=\"learning_opportunities\")`) and publish the cycle report.",
 }
 
 

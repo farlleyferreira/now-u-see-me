@@ -62,8 +62,11 @@ TOOLS = {
                            _obj(["criterion_id", "status", "actor"], criterion_id=S, evidence_id=S, actor=S,
                                 status={"type": "string", "enum": ["open", "verified", "failed"]})),
     "nusm_add_evidence": ("Store evidence (commit, test_result, security_scan, finding_blocking, finding_resolved, "
-                          "architect_validation, product_validation, log...).",
-                          _obj(["demand_id", "kind", "data", "author"], demand_id=S, kind=S, data=S, card_id=S,
+                          "architect_validation, product_validation, learning_opportunities, log...). "
+                          "learning_opportunities (manager-agent, end of cycle): content is a JSON object "
+                          "{went_well: [..], went_badly: [..], recommendations: [..]} in pt-BR; `content` is "
+                          "accepted as an alias for `data`.",
+                          _obj(["demand_id", "kind", "author"], demand_id=S, kind=S, data=S, content=S, card_id=S,
                                commit_sha=S, author=S)),
     "nusm_add_claim": ("Register a factual claim with its evidence reference (kind: file_line, commit, test, "
                        "criterion, other).", _obj(["demand_id", "agent", "claim", "kind", "ref"], demand_id=S,
@@ -133,7 +136,10 @@ def call(svc: Service, name: str, a: dict):
         svc.set_criterion(a["criterion_id"], a["status"], a.get("evidence_id"), a["actor"])
         return {"status": a["status"]}
     if name == "nusm_add_evidence":
-        return {"evidence_id": svc.add_evidence(a["demand_id"], a["kind"], a["data"], a.get("card_id"),
+        data = a.get("data") if a.get("data") is not None else a.get("content")
+        if data is None:
+            raise KeyError("data")
+        return {"evidence_id": svc.add_evidence(a["demand_id"], a["kind"], data, a.get("card_id"),
                                                 a.get("commit_sha"), a.get("author"))}
     if name == "nusm_add_claim":
         return {"claim_id": svc.add_claim(a["demand_id"], a["agent"], a["claim"], a["kind"], a["ref"])}

@@ -15,6 +15,10 @@ description: >
 - Enforce card dependencies: do not send a card to dev while its deps are pending.
 - Advance phases when all tasks in that phase are done.
 - Publish the cycle report with `nusm_report`; verify claims with `nusm_verify_claims`.
+- At the end of every cycle, before publishing the report, record learning opportunities for the operator:
+  `nusm_add_evidence(kind="learning_opportunities", author="manager-agent", content=<JSON>)` with
+  `{"went_well": [...], "went_badly": [...], "recommendations": [...]}` in pt-BR (grounded in the report numbers;
+  no invention). The report shows the section "Oportunidades de aprendizado".
 - Own `nusm_restart_phase` (manager-only); journal entry required; operator authorization required for open→closed restarts.
 
 ## WIP limit
