@@ -12,14 +12,15 @@ from . import docs_export, journal, report
 from .apply import ApplyError, TransientError
 from .flow import Flow
 from .redact import mask
-from .store import Store, new_id, now
+from .store import Store, is_kit_root, new_id, now
 
 DEFAULT_EVIDENCE_MAX = 5 * 1024 * 1024
 TRUNC_MARK = b"\n...[truncated by Now U See Me]...\n"
 _MENTION = re.compile(r"@([a-z]+(?:-[a-z]+)*-agent)\b")
 APPROVED = ("approved", "approved_with_condition")
 VERDICTS = ("approved", "rejected", "approved_with_condition")
-DEMAND_TABLES = ("messages", "decisions", "documents", "cards", "criteria", "transitions", "evidence", "runs", "claims")
+DEMAND_TABLES = ("messages", "decisions", "documents", "cards", "criteria", "transitions", "evidence", "runs",
+                 "claims", "cycle_snapshots")
 MESSAGE_KINDS = ("message", "consult", "intervention", "handoff", "system")
 LEVELS = ("epic", "task", "subtask")
 SCORES = (None, "low", "medium", "high")
@@ -135,13 +136,15 @@ class Service:
         return pid
 
     def open_demand(self, project_id: str, title: str, author: str) -> str:
-        if not self._one("SELECT 1 FROM projects WHERE id=?", (project_id,)):
+        project = self._one("SELECT root FROM projects WHERE id=?", (project_id,))
+        if not project:
             raise Refused("unknown_project", project_id)
         did = new_id("dem")
         t = now()
         self._commit("demand", [
             self._ins("demands", {"id": did, "project_id": project_id, "title": mask(title), "phase": "interview",
-                                  "status": "open", "branch": f"nusm/{did}", "created_at": t}),
+                                  "status": "open", "branch": f"nusm/{did}", "created_at": t,
+                                  "is_kit_cycle": 1 if is_kit_root(project["root"]) else 0}),
             self._ins("transitions", {"demand_id": did, "from_state": None, "to_state": "interview",
                                       "actor": author, "created_at": t}),
         ])
@@ -321,6 +324,25 @@ class Service:
         doc = self.latest_document(demand_id, self.flow.gate_documents[gate])
         return bool(row and doc and row["verdict"] in APPROVED and row["doc_version"] == doc["version"])
 
+    def _snapshot_row(self, demand_id: str, ts: float) -> dict:
+        """Persistent record of a cycle at ready_for_merge: PRD/summary, TRD, report and decisions."""
+        prd = self.latest_document(demand_id, "prd") or self.latest_document(demand_id, "summary")
+        trd = self.latest_document(demand_id, "trd")
+        data = report.compute(self.store, demand_id)
+        data["demand"]["status"] = "ready_for_merge"
+        decisions = [dict(r) for r in self.store.conn.execute(
+            "SELECT id, gate, verdict, condition, actor, by_proxy, message_id, doc_version, reason, created_at "
+            "FROM decisions WHERE demand_id=? ORDER BY created_at, id", (demand_id,)).fetchall()]
+        return {
+            "id": new_id("cyc"),
+            "demand_id": demand_id,
+            "created_at": str(ts),
+            "prd_md": prd["content"] if prd else None,
+            "trd_md": trd["content"] if trd else None,
+            "report_html": report.render_html(data),
+            "decisions_json": json.dumps(decisions, ensure_ascii=False, default=str),
+        }
+
     def advance_phase(self, demand_id, actor) -> str:
         d = self._demand(demand_id)
         if d["status"] != "open":
@@ -353,10 +375,14 @@ class Service:
         upd: dict = {"phase": nxt}
         if nxt == "ready_for_merge":
             upd.update(status="ready_for_merge", closed_at=t)
-        self._commit("phase", [
+        ops = [
             {"op": "update", "table": "demands", "set": upd, "where": {"id": demand_id}},
             self._ins("transitions", {"demand_id": demand_id, "from_state": d["phase"], "to_state": nxt,
-                                      "actor": actor, "created_at": t})])
+                                      "actor": actor, "created_at": t}),
+        ]
+        if nxt == "ready_for_merge":
+            ops.append(self._ins("cycle_snapshots", self._snapshot_row(demand_id, t)))
+        self._commit("phase", ops)
         return nxt
 
     def restart_phase(self, demand_id, actor) -> str:

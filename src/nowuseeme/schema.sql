@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS demands(
   phase TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('open','ready_for_merge','cancelled')),
   branch TEXT, risk_flags TEXT NOT NULL DEFAULT '[]', created_at REAL NOT NULL, closed_at REAL,
-  wip_limit INTEGER NOT NULL DEFAULT 3);
+  wip_limit INTEGER NOT NULL DEFAULT 3,
+  is_kit_cycle INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE IF NOT EXISTS card_deps(
   card_id TEXT NOT NULL,
@@ -118,7 +119,17 @@ CREATE TABLE IF NOT EXISTS atlas_tech(
   updated_at REAL NOT NULL,
   PRIMARY KEY(project_id, name));
 
+CREATE TABLE IF NOT EXISTS cycle_snapshots(
+  id TEXT PRIMARY KEY,
+  demand_id TEXT NOT NULL REFERENCES demands(id),
+  created_at TEXT NOT NULL,
+  prd_md TEXT,
+  trd_md TEXT,
+  report_html TEXT,
+  decisions_json TEXT);
+
 CREATE INDEX IF NOT EXISTS ix_messages_demand ON messages(demand_id, id);
+CREATE INDEX IF NOT EXISTS ix_cycle_snapshots_demand ON cycle_snapshots(demand_id);
 CREATE INDEX IF NOT EXISTS ix_atlas_rules_demand ON atlas_rules(demand_id);
 CREATE INDEX IF NOT EXISTS ix_atlas_tech_demand ON atlas_tech(demand_id);
 CREATE INDEX IF NOT EXISTS ix_cards_demand ON cards(demand_id);

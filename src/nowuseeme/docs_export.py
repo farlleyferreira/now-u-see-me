@@ -385,6 +385,40 @@ def export(store: Store, demand_id: str, project_root: Path) -> list:
     return written
 
 
+def history_dir(project_root: Path, demand_id: str) -> Path:
+    """Archive location for cycle snapshots: docs/now-u-see-me/history/<demand_id>/ (TRD AD-16)."""
+    return Path(project_root) / "docs" / "now-u-see-me" / "history" / demand_id
+
+
+def export_history(store: Store, demand_id: str | None = None) -> list:
+    """Write stored cycle snapshots as files (prd.md, trd.md, report.html, decisions.json)."""
+    sql = ("SELECT s.*, p.root FROM cycle_snapshots s "
+           "JOIN demands d ON d.id=s.demand_id JOIN projects p ON p.id=d.project_id")
+    args: tuple = ()
+    if demand_id is not None:
+        sql += " WHERE s.demand_id=?"
+        args = (demand_id,)
+    sql += " ORDER BY s.created_at, s.id"
+    written = []
+    for snap in store.conn.execute(sql, args).fetchall():
+        out_dir = history_dir(Path(snap["root"]), snap["demand_id"])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        entries = []
+        if snap["prd_md"]:
+            entries.append(("prd.md", snap["prd_md"]))
+        if snap["trd_md"]:
+            entries.append(("trd.md", snap["trd_md"]))
+        if snap["report_html"]:
+            entries.append(("report.html", snap["report_html"]))
+        entries.append(("decisions.json", snap["decisions_json"] or "[]"))
+        for name, content in entries:
+            p = out_dir / name
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
+                f.write(content if content.endswith("\n") else content + "\n")
+            written.append(p)
+    return written
+
+
 def scan_edits(store: Store, demand_id: str, project_root: Path, service) -> list:
     """Edited exports become new versions; edits on stale exports are reported, never applied."""
     notes = []

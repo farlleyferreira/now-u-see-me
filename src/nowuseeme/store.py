@@ -8,7 +8,7 @@ import uuid
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 # Upgrades applied in order to databases created by older versions (schema.sql always holds the latest shape).
 _UPGRADES = {
@@ -67,7 +67,32 @@ _UPGRADES = {
         "CREATE INDEX IF NOT EXISTS ix_atlas_rules_demand ON atlas_rules(demand_id)",
         "CREATE INDEX IF NOT EXISTS ix_atlas_tech_demand ON atlas_tech(demand_id)",
     ],
+    10: [
+        # M-05: mark demands about the kit repository itself (self-audit cycles)
+        "ALTER TABLE demands ADD COLUMN is_kit_cycle INTEGER NOT NULL DEFAULT 0",
+        # M-04: persistent snapshot of a cycle when the demand reaches ready_for_merge
+        "CREATE TABLE IF NOT EXISTS cycle_snapshots("
+        "id TEXT PRIMARY KEY, "
+        "demand_id TEXT NOT NULL REFERENCES demands(id), "
+        "created_at TEXT NOT NULL, "
+        "prd_md TEXT, "
+        "trd_md TEXT, "
+        "report_html TEXT, "
+        "decisions_json TEXT)",
+        "CREATE INDEX IF NOT EXISTS ix_cycle_snapshots_demand ON cycle_snapshots(demand_id)",
+    ],
 }
+
+
+def is_kit_root(root: str | None) -> bool:
+    """True when the project root is the Now U See Me kit repository itself (self-audit cycle)."""
+    if not root:
+        return False
+    try:
+        p = Path(root).resolve()
+    except (OSError, ValueError):
+        return False
+    return any((p / rel).is_file() for rel in ("src/nowuseeme/schema.sql", "nowuseeme/schema.sql"))
 
 
 def new_id(prefix: str) -> str:
@@ -138,10 +163,21 @@ class Store:
             if current >= 1:
                 for version in range(current + 1, SCHEMA_VERSION + 1):
                     for stmt in _UPGRADES.get(version, []):
+                        if stmt.startswith("ALTER TABLE demands ADD COLUMN is_kit_cycle"):
+                            # Partial legacy fixtures may lack demands (schema.sql creates it below);
+                            # a database already at the latest shape already has the column.
+                            cols = {r[1] for r in c.execute("PRAGMA table_info(demands)")}
+                            if not cols or "is_kit_cycle" in cols:
+                                continue
                         c.execute(stmt)
             for stmt in sql.split(";"):
                 if stmt.strip():
                     c.execute(stmt)
+            if current < 10:
+                # M-05 backfill: demands already open on the kit repository become kit cycles.
+                for row in c.execute("SELECT id, root FROM projects").fetchall():
+                    if is_kit_root(row["root"]):
+                        c.execute("UPDATE demands SET is_kit_cycle=1 WHERE project_id=?", (row["id"],))
             c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
 
     def integrity_ok(self) -> bool:

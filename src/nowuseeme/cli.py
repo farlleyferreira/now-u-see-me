@@ -29,13 +29,19 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("hook", help="read a runtime hook payload (JSON) from stdin")
     sub.add_parser("mcp", help="serve the MCP server over stdio")
     sp = sub.add_parser("report")
-    sp.add_argument("demand_id")
+    sp.add_argument("demand_id", nargs="?")
     fmt = sp.add_mutually_exclusive_group()
     fmt.add_argument("--json", action="store_true")
     fmt.add_argument("--html", action="store_true", help="print the report as a standalone pt-BR HTML page")
+    sp.add_argument("--kit-history", dest="kit_history", action="store_true",
+                    help="exibe apenas os ciclos do próprio kit (demands.is_kit_cycle=1) — autoauditoria")
     sp = sub.add_parser("export")
     sp.add_argument("demand_id")
     sp.add_argument("--root", required=True)
+    sp = sub.add_parser("export-history", help="exporta os snapshots de ciclos para "
+                                              "docs/now-u-see-me/history/<demand_id>/")
+    sp.add_argument("--demand", help="exporta apenas o ciclo desta demanda")
+    sp.add_argument("--json", action="store_true")
     sp = sub.add_parser("backup")
     sp.add_argument("--dest")
     sp.add_argument("--json", action="store_true")
@@ -159,6 +165,7 @@ def _host_bound(payload) -> bool:
 
 def _run(args) -> int:
     from .app import open_service
+    from .service import Refused
     if args.cmd == "doctor":
         checks = doctor.run()
         if getattr(args, "fix", False):
@@ -227,11 +234,37 @@ def _run(args) -> int:
         return 0
     if args.cmd == "report":
         svc = open_service()
+        if getattr(args, "kit_history", False):
+            if args.html:
+                print("error: --html não se aplica a --kit-history", file=sys.stderr)
+                return 2
+            if args.demand_id:
+                drow = svc.store.conn.execute("SELECT is_kit_cycle FROM demands WHERE id=?",
+                                              (args.demand_id,)).fetchone()
+                if drow is None:
+                    raise Refused("unknown_demand", f"no demand {args.demand_id}")
+                if not drow[0]:
+                    raise Refused("not_kit_cycle",
+                                  f"demand {args.demand_id} is not a kit cycle (is_kit_cycle=0)")
+            rows = report.kit_history(svc.store, args.demand_id)
+            _out(args, {"kit_history": rows}, report.render_kit_history(rows))
+            return 0
+        if not args.demand_id:
+            print("error: informe <demand_id> ou use --kit-history", file=sys.stderr)
+            return 2
         data = report.compute(svc.store, args.demand_id)
         if args.html:
             print(report.render_html(data))
         else:
             _out(args, {"report": data}, report.render_markdown(data))
+        return 0
+    if args.cmd == "export-history":
+        svc = open_service()
+        if args.demand:
+            svc._demand(args.demand)
+        files = docs_export.export_history(svc.store, args.demand)
+        _out(args, {"exported": [str(f) for f in files]},
+             "\n".join(str(f) for f in files) if files else "no cycle snapshots found")
         return 0
     if args.cmd == "export":
         from pathlib import Path

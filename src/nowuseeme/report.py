@@ -116,6 +116,53 @@ def compute(store: Store, demand_id: str) -> dict:
     }
 
 
+def kit_history(store: Store, demand_id: str | None = None) -> list[dict]:
+    """Self-audit history: demands marked is_kit_cycle=1, with their cycle snapshot when recorded."""
+    sql = ("SELECT d.id AS demand_id, d.title, d.track, d.phase, d.status, "
+           "s.id AS snapshot_id, s.created_at AS snapshot_at, "
+           "s.prd_md IS NOT NULL AS has_prd, s.trd_md IS NOT NULL AS has_trd, "
+           "s.report_html IS NOT NULL AS has_report, s.decisions_json "
+           "FROM demands d LEFT JOIN cycle_snapshots s ON s.demand_id=d.id "
+           "WHERE d.is_kit_cycle=1")
+    args: list = []
+    if demand_id is not None:
+        sql += " AND d.id=?"
+        args.append(demand_id)
+    sql += " ORDER BY d.created_at, s.created_at"
+    out = []
+    for r in store.conn.execute(sql, args).fetchall():
+        row = dict(r)
+        raw = row.pop("decisions_json", None)
+        try:
+            decisions = json.loads(raw) if raw else []
+        except ValueError:
+            decisions = []
+        row["has_prd"] = bool(row["has_prd"])
+        row["has_trd"] = bool(row["has_trd"])
+        row["has_report"] = bool(row["has_report"])
+        row["decision_count"] = len(decisions) if isinstance(decisions, list) else 0
+        out.append(row)
+    return out
+
+
+def render_kit_history(rows: list[dict]) -> str:
+    """pt-BR Markdown table of the kit self-audit cycles (no snapshot -> '—')."""
+    lines = ["# Histórico de ciclos do kit", ""]
+    if not rows:
+        lines.append("Nenhum ciclo do kit registrado.")
+        return "\n".join(lines) + "\n"
+    lines += ["| Demanda | Título | Trilha | Status | Snapshot | PRD | TRD | Relatório | Decisões |",
+              "|---|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        has_snap = r.get("snapshot_id") is not None
+        lines.append(
+            f"| {r['demand_id']} | {r['title'] or DASH} | {_fmt(r.get('track'))} | {_fmt(r.get('status'))} | "
+            f"{_fmt(r.get('snapshot_id'))} | {'sim' if r.get('has_prd') else DASH} | "
+            f"{'sim' if r.get('has_trd') else DASH} | {'sim' if r.get('has_report') else DASH} | "
+            f"{r['decision_count'] if has_snap else DASH} |")
+    return "\n".join(lines) + "\n"
+
+
 def _fmt(v) -> str:
     if v is None:
         return DASH
