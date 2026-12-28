@@ -48,6 +48,14 @@ def _check_orphan_daemon(d: Path) -> Check:
                      f"hook-daemon pidfile unreadable: {exc}; run --fix to remove it", fixable=True)
     alive = _pid_alive(pid)
     if alive:
+        # Also validate via HTTP /health for a stronger liveness check
+        try:
+            from . import hook_client
+            h = hook_client.health(pidfile)
+            if h and h.get("status") == "ok":
+                return Check("orphan_daemon", True, f"hook-daemon running and healthy (pid={pid})")
+        except Exception:  # noqa: BLE001
+            pass
         return Check("orphan_daemon", True, f"hook-daemon running (pid={pid})")
     return Check("orphan_daemon", False,
                  f"stale hook-daemon pidfile (pid={pid} is not running); run --fix to remove it",
