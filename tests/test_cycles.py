@@ -5,7 +5,7 @@ import sqlite3
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-from nowuseeme import cli, docs_export, flow, paths, report
+from nowuseeme import backup, cli, docs_export, flow, paths, report
 from nowuseeme.service import Service
 from nowuseeme.store import SCHEMA_VERSION, Store, is_kit_root
 from tests.support import REPO, TempHome
@@ -81,6 +81,36 @@ class CycleSchemaTest(TempHome):
             self.assertNotIn("is_kit_cycle", cols)
         finally:
             bconn.close()
+
+    def test_pre_migrate_backup_restores_via_backup_restore(self):
+        db = self._legacy_v9()
+        backups = self.home / "backups"
+        store = Store(db, backup_dir=backups)
+        store.close()
+        files = list(backups.glob("nowuseeme-v9-pre-migrate-*.db"))
+        self.assertEqual(len(files), 1)
+        sidecar = files[0].with_name(files[0].name + ".sha256")
+        self.assertTrue(sidecar.is_file())
+        backup.restore(files[0], db, backups)
+        conn = sqlite3.connect(str(db))
+        try:
+            self.assertEqual(
+                conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0], "9")
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertNotIn("cycle_snapshots", tables)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(demands)")}
+            self.assertNotIn("is_kit_cycle", cols)
+        finally:
+            conn.close()
+        store = Store(db, backup_dir=backups)
+        try:
+            self.assertEqual(store.schema_version(), 10)
+            tables = {r[0] for r in store.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertIn("cycle_snapshots", tables)
+            cols = {r[1] for r in store.conn.execute("PRAGMA table_info(demands)")}
+            self.assertIn("is_kit_cycle", cols)
+        finally:
+            store.close()
 
     def test_migration_is_reversible(self):
         db = self.home / "rev.db"

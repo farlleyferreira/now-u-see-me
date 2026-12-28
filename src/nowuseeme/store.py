@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import sqlite3
 import time
 import uuid
@@ -84,6 +85,14 @@ _UPGRADES = {
 }
 
 
+def _sha_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def is_kit_root(root: str | None) -> bool:
     """True when the project root is the Now U See Me kit repository itself (self-audit cycle)."""
     if not root:
@@ -158,6 +167,7 @@ class Store:
             with dst:
                 self.conn.backup(dst)
             dst.close()
+            Path(str(target) + ".sha256").write_text(_sha_file(target), encoding="utf-8")
         sql = resources.files("nowuseeme").joinpath("schema.sql").read_text(encoding="utf-8")
         with self.write() as c:
             if current >= 1:
