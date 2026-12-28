@@ -55,6 +55,8 @@ MOVE_ROLES = {
 WORK_PHASES = ("execution", "validation")
 # Card-bound agents work only on a card in their own column, during execution.
 CARD_AGENT_COLUMNS = {"developer-agent": ("planned", "dev"), "security-agent": ("security",), "qa-agent": ("qa",)}
+# Audited touches (unlock/retry) allowed per card (#79).
+CARD_TOUCH_LIMIT = 3
 
 
 class Refused(Exception):
@@ -681,6 +683,117 @@ class Service:
             raise Refused("invalid", "priority must be an integer")
         ops = [{"op": "update", "table": "cards", "set": {"priority": priority}, "where": {"id": card_id}}]
         self._commit("card", ops)
+
+    @staticmethod
+    def _require_touch_role(actor: str) -> None:
+        if actor not in {"operator", "manager-agent"}:
+            raise Refused("wrong_role", f"{actor} cannot touch stuck cards; use operator or manager-agent")
+
+    def _card_touch_count(self, card_id: str) -> int:
+        row = self._one(
+            "SELECT count(*) FROM card_audits WHERE card_id=? AND action IN ('unlock','retry')", (card_id,))
+        return row[0] if row else 0
+
+    def unlock_card(self, card_id: str, actor: str, reason: str | None = None) -> str:
+        """Audited unlock of a blocked card (#79). Operator/manager only; touches are limited."""
+        card = self._card(card_id)
+        self._require_touch_role(actor)
+        if card["level"] == "epic":
+            raise Refused("epic_not_touchable", "epics are not unlocked directly")
+        if not card["blocked"]:
+            raise Refused("not_blocked", f"card {card_id} is not blocked")
+        if self._card_touch_count(card_id) >= CARD_TOUCH_LIMIT:
+            raise Refused("touch_limit_reached",
+                          f"card {card_id} reached the limit of {CARD_TOUCH_LIMIT} audited touches")
+        audit_id = new_id("aud")
+        t = now()
+        masked = mask(reason) if reason else None
+        ops = [
+            {"op": "update", "table": "cards", "set": {"blocked": 0}, "where": {"id": card_id}},
+            self._ins("transitions", {"demand_id": card["demand_id"], "card_id": card_id,
+                                      "from_state": "blocked", "to_state": card["column_name"],
+                                      "actor": actor, "reason": masked, "created_at": t}),
+            self._ins("card_audits", {"id": audit_id, "demand_id": card["demand_id"], "card_id": card_id,
+                                      "action": "unlock", "actor": actor, "reason": masked,
+                                      "detail": json.dumps({"column": card["column_name"]}), "created_at": t}),
+        ]
+        self._commit("card_unlock", ops)
+        return audit_id
+
+    def retry_card(self, card_id: str, actor: str, reason: str | None = None) -> dict:
+        """Audited retry of a stuck card (#79): clears blocked, returns post-dev cards to dev
+        (reopening verified criteria), resets stuck dispatcher items. Operator/manager only."""
+        card = self._card(card_id)
+        self._require_touch_role(actor)
+        if card["level"] == "epic":
+            raise Refused("epic_not_touchable", "epics are not retried directly")
+        frm = card["column_name"]
+        if frm == "done":
+            raise Refused("already_done", f"card {card_id} is already done")
+        if self._card_touch_count(card_id) >= CARD_TOUCH_LIMIT:
+            raise Refused("touch_limit_reached",
+                          f"card {card_id} reached the limit of {CARD_TOUCH_LIMIT} audited touches")
+        dem = self._demand(card["demand_id"])
+        to = "dev" if frm in ("security", "qa", "validation") else frm
+        if to != frm and dem["phase"] != "execution":
+            raise Refused("wrong_phase", "cards move only during execution")
+        audit_id = new_id("aud")
+        t = now()
+        masked = mask(reason) if reason else None
+        card_set: dict = {"blocked": 0}
+        ops = []
+        if to != frm:
+            card_set["column_name"] = to
+            ops.append(self._ins("transitions", {
+                "demand_id": card["demand_id"], "card_id": card_id, "from_state": frm,
+                "to_state": to, "actor": actor, "reason": masked, "created_at": t}))
+            for (crit_id,) in self.store.conn.execute(
+                    "SELECT id FROM criteria WHERE card_id=? AND status='verified'", (card_id,)).fetchall():
+                ops.append({"op": "update", "table": "criteria",
+                            "set": {"status": "open", "evidence_id": None, "updated_at": now()},
+                            "where": {"id": crit_id}})
+        ops.insert(0, {"op": "update", "table": "cards", "set": card_set, "where": {"id": card_id}})
+        for status in ("gave_up", "claimed", "waiting"):
+            ops.append({"op": "update", "table": "dispatcher_items",
+                        "set": {"status": "queued", "attempts": 0, "claimed_by": None, "claimed_at": None,
+                                "claim_expires_at": None, "available_at": t, "last_error": None,
+                                "updated_at": t},
+                        "where": {"card_id": card_id, "status": status}})
+        ops.append(self._ins("card_audits", {
+            "id": audit_id, "demand_id": card["demand_id"], "card_id": card_id, "action": "retry",
+            "actor": actor, "reason": masked,
+            "detail": json.dumps({"from_column": frm, "to_column": to}), "created_at": t}))
+        self._commit("card_retry", ops)
+        return {"audit_id": audit_id, "from_column": frm, "to_column": to}
+
+    def verify_card(self, card_id: str, actor: str) -> dict:
+        """Audited artifact verification for a stuck card (#79), read-only on the card."""
+        card = self._card(card_id)
+        self._require_touch_role(actor)
+        demand = self._demand(card["demand_id"])
+        items = [dict(r) for r in self.store.conn.execute(
+            "SELECT id, status, attempts, max_attempts, available_at, last_error, claim_expires_at "
+            "FROM dispatcher_items WHERE card_id=? ORDER BY created_at", (card_id,)).fetchall()]
+        criteria = [dict(r) for r in self.store.conn.execute(
+            "SELECT id, status FROM criteria WHERE card_id=? ORDER BY id", (card_id,)).fetchall()]
+        ev = self._fresh_evidence(card_id, self._entered_at(card_id, card["column_name"]))
+        problems = []
+        if card["blocked"]:
+            problems.append("card is blocked")
+        if any(i["status"] == "gave_up" for i in items):
+            problems.append("dispatcher item gave_up")
+        if (card["column_name"] in ("qa", "validation", "done") and criteria
+                and any(c["status"] != "verified" for c in criteria)):
+            problems.append("criteria not verified")
+        summary = {"card_id": card_id, "column": card["column_name"], "blocked": bool(card["blocked"]),
+                   "demand_phase": demand["phase"], "criteria": criteria, "evidence": ev,
+                   "dispatcher_items": items, "problems": problems, "healthy": not problems}
+        audit_id = new_id("aud")
+        self._commit("card_verify", [self._ins("card_audits", {
+            "id": audit_id, "demand_id": card["demand_id"], "card_id": card_id, "action": "verify",
+            "actor": actor, "reason": None, "detail": mask(json.dumps(summary)), "created_at": now()})])
+        summary["audit_id"] = audit_id
+        return summary
 
     def add_card_dep(self, card_id: str, depends_on: str) -> None:
         """Register that card_id depends on depends_on completing first (planned -> dev blocked until dep is done)."""

@@ -119,6 +119,16 @@ TOOLS = {
                             _obj(["finding_id", "status", "actor"], finding_id=S, actor=S, accepted_by=S, note=S,
                                  evidence_id=S,
                                  status={"type": "string", "enum": list(security.FINDING_STATUSES)})),
+    "nusm_unlock_card": ("Audited unlock of a blocked card (operator or manager-agent; limit of 3 audited "
+                         "touches per card; every unlock is written to card_audits).",
+                         _obj(["card_id", "actor"], card_id=S, actor=S, reason=S)),
+    "nusm_retry_card": ("Audited retry of a stuck card (operator or manager-agent): clears blocked, returns "
+                        "security/qa/validation cards to dev (reopening criteria) and resets stuck dispatcher "
+                        "items. Every retry is written to card_audits.",
+                        _obj(["card_id", "actor"], card_id=S, actor=S, reason=S)),
+    "nusm_verify_card": ("Audited artifact verification for a stuck card (read-only on the card; writes a "
+                         "card_audits verify row). Returns criteria, fresh evidence, dispatcher state, problems.",
+                         _obj(["card_id", "actor"], card_id=S, actor=S)),
 }
 
 
@@ -200,6 +210,13 @@ def call(svc: Service, name: str, a: dict):
     if name == "nusm_triage_finding":
         return svc.triage_finding(a["finding_id"], a["status"], a["actor"], a.get("accepted_by"),
                                   a.get("note"), a.get("evidence_id"))
+    if name == "nusm_unlock_card":
+        return {"card_id": a["card_id"], "blocked": False,
+                "audit_id": svc.unlock_card(a["card_id"], a["actor"], a.get("reason"))}
+    if name == "nusm_retry_card":
+        return {"card_id": a["card_id"], **svc.retry_card(a["card_id"], a["actor"], a.get("reason"))}
+    if name == "nusm_verify_card":
+        return svc.verify_card(a["card_id"], a["actor"])
     raise KeyError(name)
 
 

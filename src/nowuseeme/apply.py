@@ -12,6 +12,7 @@ TABLES = {
     "projects", "demands", "messages", "decisions", "documents", "cards", "criteria", "transitions",
     "evidence", "runs", "claims", "deletions", "checkpoints", "sessions", "card_deps",
     "atlas_rules", "atlas_tech", "cycle_snapshots", "threat_models", "security_findings", "notifications",
+    "dispatcher_items", "card_audits",
 }
 # Which tables each entry kind may touch (a hand-written journal file cannot delete rows via "message").
 KIND_TABLES = {
@@ -25,6 +26,10 @@ KIND_TABLES = {
     "finding_triage": {"security_findings"},
     "deletion": TABLES - {"projects", "sessions", "checkpoints"},
     "restart_phase": {"demands", "transitions"},
+    "dispatcher": {"dispatcher_items"},
+    "card_unlock": {"cards", "transitions", "card_audits"},
+    "card_retry": {"cards", "transitions", "criteria", "card_audits", "dispatcher_items"},
+    "card_verify": {"card_audits"},
 }
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 

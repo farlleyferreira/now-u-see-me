@@ -113,6 +113,21 @@ def _parser() -> argparse.ArgumentParser:
     ms.add_argument("to_column", help="destination column")
     ms.add_argument("--reason", help="reason for the move")
     ms.add_argument("--json", action="store_true")
+    # audited stuck-card touch (#79)
+    us = card_sub.add_parser("unlock", help="audited unlock of a blocked card")
+    us.add_argument("card_id", help="blocked card to unlock")
+    us.add_argument("--reason", help="reason for the unlock")
+    us.add_argument("--actor", default="operator", help="operator or manager-agent")
+    us.add_argument("--json", action="store_true")
+    rs = card_sub.add_parser("retry", help="audited retry of a stuck card (returns post-dev cards to dev)")
+    rs.add_argument("card_id", help="stuck card to retry")
+    rs.add_argument("--reason", help="reason for the retry")
+    rs.add_argument("--actor", default="operator", help="operator or manager-agent")
+    rs.add_argument("--json", action="store_true")
+    vs = card_sub.add_parser("verify", help="audited artifact verification for a stuck card")
+    vs.add_argument("card_id", help="card to verify")
+    vs.add_argument("--actor", default="operator", help="operator or manager-agent")
+    vs.add_argument("--json", action="store_true")
     sp = sub.add_parser(
         "sandbox",
         help="run a command inside a fresh disposable NUSM_HOME (deleted after, even on error)",
@@ -420,6 +435,21 @@ def _run(args) -> int:
             svc.move_card(args.card_id, args.to_column, actor="operator", reason=args.reason)
             _out(args, {"card_id": args.card_id, "to_column": args.to_column},
                  f"card {args.card_id} moved to {args.to_column}")
+            return 0
+        if args.card_cmd == "unlock":
+            aid = svc.unlock_card(args.card_id, actor=args.actor, reason=args.reason)
+            _out(args, {"card_id": args.card_id, "blocked": False, "audit_id": aid},
+                 f"card {args.card_id} unlocked (audit {aid})")
+            return 0
+        if args.card_cmd == "retry":
+            out = svc.retry_card(args.card_id, actor=args.actor, reason=args.reason)
+            _out(args, {"card_id": args.card_id, **out},
+                 f"card {args.card_id} retried -> {out['to_column']} (audit {out['audit_id']})")
+            return 0
+        if args.card_cmd == "verify":
+            out = svc.verify_card(args.card_id, actor=args.actor)
+            _out(args, out,
+                 f"card {args.card_id} healthy={out['healthy']} ({'; '.join(out['problems']) or 'ok'})")
             return 0
     if args.cmd == "sandbox":
         from .sandbox import run_in_sandbox

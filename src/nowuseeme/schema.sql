@@ -175,3 +175,36 @@ CREATE INDEX IF NOT EXISTS ix_notifications_demand ON notifications(demand_id);
 CREATE UNIQUE INDEX IF NOT EXISTS ix_notifications_item ON notifications(item_kind, item_ref);
 CREATE INDEX IF NOT EXISTS ix_cards_demand ON cards(demand_id);
 CREATE INDEX IF NOT EXISTS ix_transitions_demand ON transitions(demand_id, id);
+
+CREATE TABLE IF NOT EXISTS dispatcher_items(
+  id TEXT PRIMARY KEY,
+  demand_id TEXT,
+  card_id TEXT,
+  parent_id TEXT,
+  status TEXT NOT NULL CHECK (status IN ('waiting','queued','claimed','done','gave_up')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 2,
+  cooldown REAL NOT NULL DEFAULT 60,
+  available_at REAL NOT NULL,
+  claim_ttl REAL NOT NULL DEFAULT 300,
+  claimed_by TEXT,
+  claimed_at REAL,
+  claim_expires_at REAL,
+  last_error TEXT,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL);
+
+CREATE INDEX IF NOT EXISTS ix_dispatcher_items_demand ON dispatcher_items(demand_id);
+CREATE INDEX IF NOT EXISTS ix_dispatcher_items_status ON dispatcher_items(status, available_at);
+
+CREATE TABLE IF NOT EXISTS card_audits(
+  id TEXT PRIMARY KEY,
+  demand_id TEXT NOT NULL,
+  card_id TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('unlock','retry','verify')),
+  actor TEXT NOT NULL,
+  reason TEXT,
+  detail TEXT,
+  created_at REAL NOT NULL);
+
+CREATE INDEX IF NOT EXISTS ix_card_audits_card ON card_audits(card_id, action);

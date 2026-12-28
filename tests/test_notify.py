@@ -96,7 +96,7 @@ class NotifyTest(TempHome):
         self.store.conn.execute('DROP TABLE notifications')
         self.store.conn.execute("UPDATE meta SET value='11' WHERE key='schema_version'")
         self.store.migrate(self.home / 'backups')
-        self.assertEqual(self.store.schema_version(), 12)
+        self.assertEqual(self.store.schema_version(), 13)
         self.assertEqual(notify.list_notifications(self.store), [])
         self.assertEqual(self.store.conn.execute('SELECT id FROM demands').fetchone()[0], 'd')
         backup, = (self.home / 'backups').glob('*.db')

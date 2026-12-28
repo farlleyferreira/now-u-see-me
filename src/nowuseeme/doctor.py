@@ -62,6 +62,75 @@ def _check_orphan_daemon(d: Path) -> Check:
                  fixable=True)
 
 
+def _gh_merged(stdout: str) -> bool | None:
+    """Parse ``gh pr view --json state,mergedAt``. None when unparseable."""
+    import json as _json
+    try:
+        data = _json.loads(stdout or "")
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict) or "state" not in data:
+        return None
+    return str(data.get("state", "")).upper() == "MERGED" or bool(data.get("mergedAt"))
+
+
+def _branch_merged(root: str, branch: str, runner, which) -> bool:
+    """True when the demand branch has a merged MR (gh) or is already an ancestor of main/master (git)."""
+    if which("gh"):
+        try:
+            p = runner(["gh", "pr", "view", branch, "--json", "state,mergedAt"],
+                       capture_output=True, text=True, timeout=15)
+            if getattr(p, "returncode", 1) == 0:
+                parsed = _gh_merged(getattr(p, "stdout", ""))
+                if parsed is not None:
+                    return parsed
+        except Exception:  # noqa: BLE001
+            pass
+    for base in ("main", "master"):
+        if branch == base:
+            continue
+        try:
+            p = runner(["git", "-C", str(root), "merge-base", "--is-ancestor", branch, base],
+                       capture_output=True, text=True, timeout=15)
+            if getattr(p, "returncode", 1) == 0:
+                return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
+def _check_stuck_merged(d: Path, runner=None, which=None) -> Check:
+    """#82: detect an open demand whose branch was already merged while cards are still unfinished."""
+    import subprocess
+    runner = runner or subprocess.run
+    which = which or shutil.which
+    db = paths.db_path()
+    if not db.exists():
+        return Check("stuck_merged", True, "no database yet")
+    try:
+        con = sqlite3.connect(str(db))
+        con.row_factory = sqlite3.Row
+        rows = con.execute(
+            "SELECT d.id AS demand_id, d.branch, p.root, "
+            "(SELECT count(*) FROM cards c WHERE c.demand_id=d.id AND c.level!='epic' "
+            " AND c.column_name!='done') AS open_cards "
+            "FROM demands d JOIN projects p ON p.id=d.project_id WHERE d.status='open'"
+        ).fetchall()
+        con.close()
+    except sqlite3.Error as exc:
+        return Check("stuck_merged", True, f"could not inspect demands for merged MRs: {exc}")
+    stuck = []
+    for row in rows:
+        if not row["open_cards"] or not row["branch"]:
+            continue
+        if _branch_merged(row["root"], row["branch"], runner, which):
+            stuck.append(f"demand {row['demand_id']} branch {row['branch']} already merged "
+                         f"with {row['open_cards']} card(s) not done")
+    if stuck:
+        return Check("stuck_merged", False, "; ".join(stuck))
+    return Check("stuck_merged", True, "no open demand with a merged branch and unfinished cards")
+
+
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
@@ -72,7 +141,7 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
-def run(which=shutil.which) -> list:
+def run(which=shutil.which, runner=None) -> list:
     checks = []
     v = sys.version_info
     checks.append(Check("python", v >= (3, 10), f"Python {v.major}.{v.minor} (needs 3.10 or newer)"))
@@ -104,6 +173,7 @@ def run(which=shutil.which) -> list:
     else:
         checks.append(Check("database", True, "no database yet (created on first use)"))
     checks.append(_check_orphan_daemon(d))
+    checks.append(_check_stuck_merged(d, runner=runner, which=which))
     hermes = which("hermes")
     checks.append(Check("runtime_hermes", True, "Hermes found" if hermes else
                         "Hermes not found (only needed for the Hermes adapter)"))
