@@ -1,0 +1,96 @@
+{
+  "_comment": "Local-skills catalog. id=slug, path=relative to skills/, roles=[*]=all agents, license=SPDX, pin=null for in-repo.",
+  "entries": [
+    {
+      "id": "nusm-now-u-see-me",
+      "path": "now-u-see-me/SKILL.md",
+      "roles": ["*"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-common-caveman",
+      "path": "common/caveman/SKILL.md",
+      "roles": ["*"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-common-dev-team-protocol",
+      "path": "common/dev-team-protocol/SKILL.md",
+      "roles": ["*"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-architect-the-fool",
+      "path": "architect/the-fool/SKILL.md",
+      "roles": ["architect-agent"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-data-data-modeling",
+      "path": "data/data-modeling/SKILL.md",
+      "roles": ["data-agent"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-manager-board-metrics",
+      "path": "manager/board-metrics/SKILL.md",
+      "roles": ["manager-agent"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-planner-task-dependencies",
+      "path": "planner/task-dependencies/SKILL.md",
+      "roles": ["planner-agent"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-product-interview",
+      "path": "product/interview/SKILL.md",
+      "roles": ["product-agent"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-product-prd-gate-checklist",
+      "path": "product/prd-gate-checklist/SKILL.md",
+      "roles": ["product-agent"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-product-track-selection",
+      "path": "product/track-selection/SKILL.md",
+      "roles": ["product-agent"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-qa-verification-evidence",
+      "path": "qa/verification-evidence/SKILL.md",
+      "roles": ["qa-agent"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-scout-atlas-fluxos",
+      "path": "scout/atlas-fluxos/SKILL.md",
+      "roles": ["scout-agent"],
+      "license": "Apache-2.0",
+      "pin": null
+    },
+    {
+      "id": "nusm-scout-recon-playbook",
+      "path": "scout/recon-playbook/SKILL.md",
+      "roles": ["scout-agent"],
+      "license": "Apache-2.0",
+      "pin": null
+    }
+  ]
+}

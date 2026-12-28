@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from .skills_router import route as _route_skills
 from .store import Store
 
 HONESTY_RULES = (
@@ -80,6 +81,14 @@ def build(store: Store, demand_id: str, agent: str, card_id: str | None = None, 
                            (demand_id,)).fetchall()
     ]
     packet["project"] = project
+
+    # Skills: inject content of skills matching the agent's role and card type
+    card_type = "task"
+    if card_id:
+        _card_row = c.execute("SELECT level FROM cards WHERE id=?", (card_id,)).fetchone()
+        if _card_row:
+            card_type = _card_row["level"]
+    project["skills"] = _route_skills(agent, card_type)
 
     task: dict = {}
     if card_id:

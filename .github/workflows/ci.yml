@@ -29,6 +29,16 @@ jobs:
           python -m pip install --upgrade build
           python -m build
 
+  skills-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Validate skills catalog
+        run: python scripts/skills_lint.py
+
   hygiene:
     runs-on: ubuntu-latest
     steps:
