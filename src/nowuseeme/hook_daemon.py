@@ -8,6 +8,7 @@ stdlib only: http.server + threading.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import secrets
@@ -75,7 +76,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _auth(self) -> bool:
         auth = self.headers.get("Authorization", "")
-        return auth == f"Bearer {self.server.daemon.token}"  # type: ignore[attr-defined]
+        expected = f"Bearer {self.server.daemon.token}"  # type: ignore[attr-defined]
+        return hmac.compare_digest(auth, expected)
 
     def do_GET(self):  # noqa: N802
         if self.path == "/health":
@@ -207,11 +209,15 @@ class HookDaemon:
 # ---------------------------------------------------------------------------
 
 def _write_pidfile(pidfile: Path, pid: int, port: int, token: str) -> None:
-    pidfile.parent.mkdir(parents=True, exist_ok=True)
-    pidfile.write_text(
-        json.dumps({"pid": pid, "port": port, "token": token}),
-        encoding="utf-8",
-    )
+    # Create parent directory with mode 0o700 (owner-only) to protect the token.
+    pidfile.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    data = json.dumps({"pid": pid, "port": port, "token": token}).encode()
+    # Write with mode 0o600 (owner read/write only) so the token is not world-readable.
+    fd = os.open(str(pidfile), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
 
 
 def run(
