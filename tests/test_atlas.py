@@ -204,7 +204,8 @@ class AtlasServiceTest(TempHome):
         self.svc.save_atlas(self.did, "atlas_tech", self.TECH, author="scout-agent")
         files = docs_export.export(self.store, self.did, self.root)
         names = [f.name for f in files]
-        for expected in ("atlas_rules.md", "atlas_rules.html", "atlas_tech.md", "atlas_tech.html"):
+        for expected in ("atlas_rules.md", "atlas_rules.html", "atlas_rules.drawio",
+                         "atlas_tech.md", "atlas_tech.html", "atlas_tech.drawio"):
             self.assertIn(expected, names)
         rules_md = (docs_export.export_dir(self.root, self.did) / "atlas_rules.md").read_text(
             encoding="utf-8")
@@ -225,6 +226,7 @@ class AtlasServiceTest(TempHome):
         names = [f.name for f in files]
         self.assertIn("atlas_rules.md", names)
         self.assertIn("atlas_rules.html", names)
+        self.assertIn("atlas_rules.drawio", names)
         md = (docs_export.export_dir(self.root, did2) / "atlas_rules.md").read_text(encoding="utf-8")
         self.assertTrue(md.startswith("<!-- nowuseeme: kind=atlas_rules version=0 sha256="))
         self.assertIn("Pedido acima de R$ 1.000 exige aprovação", md)

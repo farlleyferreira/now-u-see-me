@@ -6,6 +6,7 @@ import json
 import re
 from html import escape
 from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
 
 from . import report
 from .redact import mask
@@ -341,6 +342,107 @@ def render_atlas_markdown(store: Store, project_id: str, kind: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+_ATLAS_DRAWIO_TITLES = {
+    "atlas_rules": "Atlas — Regras de Negócio",
+    "atlas_tech": "Atlas — Dependências Técnicas",
+}
+_DRAWIO_COLS = 2
+_DRAWIO_BOX_W = 280
+_DRAWIO_BOX_H = 120
+_DRAWIO_GAP_X = 40
+_DRAWIO_GAP_Y = 40
+_DRAWIO_MARGIN = 40
+
+
+def _xml_escape(value) -> str:
+    """Escape text for XML attributes and strip characters illegal in XML 1.0."""
+    cleaned = "".join(
+        ch for ch in str(value)
+        if ch in "\t\n\r" or (0x20 <= ord(ch) <= 0xD7FF) or (0xE000 <= ord(ch) <= 0xFFFD)
+        or (0x10000 <= ord(ch) <= 0x10FFFF))
+    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
+    text = xml_escape(cleaned, {'"': "&quot;"})
+    return text.replace("\n", "&#10;")
+
+
+def _split_table_row(line: str) -> list[str]:
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith("\\|"):
+        s = s[:-1]
+    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", s)]
+
+
+def _atlas_drawio_entries(kind: str, content: str) -> list[tuple[str, str]]:
+    """Parse the atlas Markdown into (title, description) boxes for the .drawio diagram."""
+    entries: list[tuple[str, str]] = []
+    if kind == "atlas_rules":
+        for line in content.splitlines():
+            m = re.match(r"^\s*[-*]\s+\*\*(.+?)\*\*\s+[—-]\s*(.*)$", line)
+            if m:
+                entries.append((mask(m.group(1).strip()), mask(m.group(2).strip())))
+        return entries
+    for line in content.splitlines():
+        if not line.strip().startswith("|"):
+            continue
+        cells = _split_table_row(line)
+        if not cells or all(re.match(r"^:?-+:?$", c) for c in cells if c):
+            continue
+        if cells[0] == "Componente":
+            continue
+        name = cells[0]
+        cell_kind = cells[1] if len(cells) > 1 else ""
+        deps = cells[2] if len(cells) > 2 else ""
+        sha = cells[3] if len(cells) > 3 else ""
+        desc = f"Tipo: {cell_kind}\nDependências: {deps}\nÚltima revisão (SHA): {sha}"
+        entries.append((mask(name), mask(desc)))
+    return entries
+
+
+def render_atlas_drawio(kind: str, content: str) -> str:
+    """Render one project atlas as a self-contained .drawio (mxfile/mxGraphModel) diagram.
+
+    One page per atlas kind with one box per entry (title/name + description). No external deps.
+    """
+    if kind not in ATLAS_KINDS:
+        raise ValueError(f"unknown atlas kind: {kind}")
+    title = _ATLAS_DRAWIO_TITLES[kind]
+    entries = _atlas_drawio_entries(kind, content)
+    if not entries:
+        placeholder = "Nenhuma regra registrada." if kind == "atlas_rules" else "Nenhum componente registrado."
+        entries = [("—", placeholder)]
+    cells = []
+    for i, (name, desc) in enumerate(entries):
+        col = i % _DRAWIO_COLS
+        row = i // _DRAWIO_COLS
+        x = _DRAWIO_MARGIN + col * (_DRAWIO_BOX_W + _DRAWIO_GAP_X)
+        y = _DRAWIO_MARGIN + row * (_DRAWIO_BOX_H + _DRAWIO_GAP_Y)
+        value = f"{name}\n{desc}" if desc else name
+        cells.append(
+            f'<mxCell id="entry-{i + 1}" value="{_xml_escape(value)}" '
+            'style="rounded=1;whiteSpace=wrap;html=0;" vertex="1" parent="1">'
+            f'<mxGeometry x="{x}" y="{y}" width="{_DRAWIO_BOX_W}" height="{_DRAWIO_BOX_H}" as="geometry"/>'
+            '</mxCell>')
+    cell_xml = "".join(f"        {c}\n" for c in cells)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<mxfile host="app.diagrams.net" type="device">\n'
+        f'  <diagram id="{_xml_escape(kind)}" name="{_xml_escape(title)}">\n'
+        '    <mxGraphModel dx="800" dy="600" grid="1" gridSize="10" guides="1" tooltips="1" '
+        'connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" '
+        'math="0" shadow="0">\n'
+        '      <root>\n'
+        '        <mxCell id="0"/>\n'
+        '        <mxCell id="1" parent="0"/>\n'
+        f'{cell_xml}'
+        '      </root>\n'
+        '    </mxGraphModel>\n'
+        '  </diagram>\n'
+        '</mxfile>\n'
+    )
+
+
 def export(store: Store, demand_id: str, project_root: Path) -> list:
     out_dir = export_dir(project_root, demand_id)
     written = []
@@ -360,6 +462,11 @@ def export(store: Store, demand_id: str, project_root: Path) -> list:
         with open(hp, "w", encoding="utf-8", newline="\n") as f:
             f.write(render_doc_html(kind, row["content"]))
         written.append(hp)
+        if kind in ATLAS_KINDS:
+            dp = out_dir / f"{kind}.drawio"
+            with open(dp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(render_atlas_drawio(kind, row["content"]))
+            written.append(dp)
     # Project atlases are reused across demands: export the project's atlas even when this
     # demand has no atlas document of its own.
     prow = store.conn.execute("SELECT project_id FROM demands WHERE id=?", (demand_id,)).fetchone()
@@ -382,6 +489,10 @@ def export(store: Store, demand_id: str, project_root: Path) -> list:
             with open(hp, "w", encoding="utf-8", newline="\n") as f:
                 f.write(render_doc_html(kind, body))
             written.append(hp)
+            dp = out_dir / f"{kind}.drawio"
+            with open(dp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(render_atlas_drawio(kind, body))
+            written.append(dp)
     out_dir.mkdir(parents=True, exist_ok=True)
     report_path = out_dir / "report.html"
     with open(report_path, "w", encoding="utf-8", newline="\n") as f:
