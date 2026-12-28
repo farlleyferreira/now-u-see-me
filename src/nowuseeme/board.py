@@ -5,12 +5,16 @@ Every action goes through the same service rules as the chat: the board can neve
 """
 from __future__ import annotations
 
+import getpass
 import hashlib
 import http.server
 import json
 import os
+import re
 import secrets
 import socket
+import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -37,6 +41,215 @@ def get_operator_id() -> str:
 def state_file(operator_id: str = "default") -> Path:
     safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in (operator_id or "default"))
     return paths.data_dir() / f"board-{safe}.json"
+
+
+BOARD_TOKEN_MIGRATION_KEY = "board_token_migration"
+BOARD_TOKEN_MIGRATION_VERSION = 1
+
+
+def _icacls(args: list[str]):
+    return subprocess.run(["icacls", *args], capture_output=True)
+
+
+def _windows_acl_restricted(path: Path) -> bool:
+    r = _icacls([str(path)])
+    if r.returncode != 0:
+        return False
+    text = r.stdout.decode("mbcs", errors="replace")
+    user = (os.environ.get("USERNAME") or getpass.getuser()).lower()
+    principals = re.findall(r"([^\s:]+):((?:\([^)]*\))+)", text)
+    if not principals:
+        return False
+    found = False
+    for principal, _ in principals:
+        if user in principal.lower():
+            found = True
+        else:
+            return False
+    return found
+
+
+def _restrict_windows_acl(path: Path, directory: bool) -> None:
+    user = os.environ.get("USERNAME") or getpass.getuser()
+    perm = f"{user}:(OI)(CI)F" if directory else f"{user}:(F)"
+    r = _icacls([str(path), "/inheritance:r", "/grant:r", perm])
+    if r.returncode != 0:
+        raise OSError(f"could not restrict permissions on {path}")
+
+
+def _ensure_private_dir(path: Path) -> None:
+    """Create/tighten the dedicated directory itself (never recursively, never through symlinks)."""
+    path = Path(path)
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        if os.name == "posix":
+            path.mkdir(parents=True, mode=0o700, exist_ok=True)
+        else:
+            path.mkdir(parents=True, exist_ok=True)
+        st = path.lstat()
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise OSError(f"refusing non-directory or symlink path: {path}")
+    if os.name == "posix":
+        if st.st_uid != os.getuid():
+            raise OSError(f"directory is not owned by current user: {path}")
+        os.chmod(path, 0o700)
+        st = path.lstat()
+        if (st.st_mode & 0o777) != 0o700 or st.st_uid != os.getuid():
+            raise OSError(f"directory permissions are not restricted: {path}")
+    else:
+        _restrict_windows_acl(path, directory=True)
+        if not _windows_acl_restricted(path):
+            raise OSError(f"directory ACL is not restricted: {path}")
+
+
+def _restrict_private_file(path: Path) -> None:
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise OSError(f"refusing non-regular file or symlink: {path}")
+    if os.name == "posix":
+        if st.st_uid != os.getuid():
+            raise OSError(f"file is not owned by current user: {path}")
+        os.chmod(path, 0o600)
+        st = os.lstat(path)
+        if (st.st_mode & 0o777) != 0o600 or st.st_uid != os.getuid():
+            raise OSError(f"file permissions are not restricted: {path}")
+    else:
+        _restrict_windows_acl(path, directory=False)
+        if not _windows_acl_restricted(path):
+            raise OSError(f"file ACL is not restricted: {path}")
+
+
+def _state_file_secure(path: Path) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return False
+    if os.name == "posix":
+        return st.st_uid == os.getuid() and (st.st_mode & 0o077) == 0 and (st.st_mode & 0o600) == 0o600
+    return _windows_acl_restricted(path)
+
+
+def _publish_state(sf: Path, state: dict) -> None:
+    """Publish board state atomically, private from creation (0600 POSIX / user-only ACL Windows)."""
+    sf = Path(sf)
+    _ensure_private_dir(sf.parent)
+    data = json.dumps(state).encode("utf-8")
+    tmp = sf.parent / f".{sf.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+    open_mode = 0o600 if os.name == "posix" else 0o666
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), open_mode)
+    try:
+        _restrict_private_file(tmp)
+        if os.name == "posix":
+            st = os.fstat(fd)
+            if (st.st_mode & 0o777) != 0o600:
+                raise OSError("state temp file mode is not 0600")
+        view = memoryview(data)
+        while view:
+            n = os.write(fd, view)
+            view = view[n:]
+        os.fsync(fd)
+        os.close(fd)
+        fd = -1
+        if not _state_file_secure(tmp):
+            raise OSError("state temp file is not private")
+        os.replace(tmp, sf)
+        if not _state_file_secure(sf):
+            raise OSError("state file is not private after publish")
+    except BaseException:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _read_state(sf: Path) -> dict:
+    if not _state_file_secure(sf):
+        raise ValueError(f"refusing unsecured board state file: {sf}")
+    info = json.loads(Path(sf).read_text(encoding="utf-8"))
+    if not isinstance(info, dict):
+        raise ValueError("invalid board state")
+    return info
+
+
+def _token_is_digest(value: str) -> bool:
+    return bool(re.fullmatch(r"[0-9a-f]{64}", value or ""))
+
+
+def _token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _secure_backup(store: Store, backup_dir: Path) -> Path:
+    _ensure_private_dir(backup_dir)
+    target = backup_dir / (
+        f"nowuseeme-pre-board-token-migration-{int(time.time() * 1000)}-{secrets.token_hex(4)}.db")
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if os.name == "posix" else 0o666)
+    os.close(fd)
+    try:
+        _restrict_private_file(target)
+        dst = sqlite3.connect(str(target))
+        try:
+            store.conn.backup(dst)
+            if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("backup integrity check failed")
+        finally:
+            dst.close()
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return target
+
+
+def migrate_board_tokens(store: Store, backup_dir: Path | None = None) -> bool:
+    """Versioned, transactional migration of legacy plaintext board tokens to SHA-256 digests.
+
+    Bare 64-hex values are treated as already-digested and preserved intact. An ambiguous legacy
+    plaintext token in that shape is not hashed twice and can never authenticate over HTTP: the
+    HTTP check only accepts the in-memory token, never a stored digest.
+    """
+    key = BOARD_TOKEN_MIGRATION_KEY
+    row = store.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    current = int(row[0]) if row and str(row[0]).isdigit() else 0
+    rows = store.conn.execute("SELECT session_id, token FROM board_sessions").fetchall()
+    plaintext = [r for r in rows if r["token"] and not _token_is_digest(r["token"])]
+    if not plaintext and current >= BOARD_TOKEN_MIGRATION_VERSION:
+        return False
+    if plaintext:
+        _secure_backup(store, Path(backup_dir) if backup_dir is not None else paths.backups_dir())
+    with store.write() as c:
+        row = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        current = int(row[0]) if row and str(row[0]).isdigit() else 0
+        changed = False
+        for r in c.execute("SELECT session_id, token FROM board_sessions").fetchall():
+            tok = r["token"]
+            if tok and not _token_is_digest(tok):
+                c.execute("UPDATE board_sessions SET token=? WHERE session_id=?",
+                          (_token_digest(tok), r["session_id"]))
+                changed = True
+        if current < BOARD_TOKEN_MIGRATION_VERSION:
+            c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                      (key, str(BOARD_TOKEN_MIGRATION_VERSION)))
+            changed = True
+        return changed
+
+
+def _open_runtime_store() -> Store:
+    store = Store(paths.db_path(), backup_dir=paths.backups_dir())
+    try:
+        migrate_board_tokens(store, paths.backups_dir())
+    except BaseException:
+        store.close()
+        raise
+    return store
 
 
 # ---- read model ----------------------------------------------------------------------------------
@@ -223,7 +436,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _open(self):
-        store = Store(paths.db_path())
+        store = _open_runtime_store()
         return store, Service(store, flow_mod.load())
 
     def do_GET(self):
@@ -318,12 +531,18 @@ def url_for(port: int, token: str) -> str:
 
 def serve_forever(port: int = DEFAULT_PORT, operator_id: str | None = None) -> None:
     operator_id = operator_id or get_operator_id()
+    # Migrate legacy rows and take a private pre-migration backup before serving.
+    _ensure_private_dir(paths.data_dir())
+    pre = _open_runtime_store()
+    pre.close()
     srv, real_port, token = make_server(port, operator_id=operator_id)
     sf = state_file(operator_id)
-    sf.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     state = {"port": real_port, "token": token, "pid": os.getpid(), "operator_id": operator_id}
-    sf.write_text(json.dumps(state), encoding="utf-8")
-    sf.chmod(0o600)  # H2: state file contains token; restrict to owner only
+    try:
+        _publish_state(sf, state)
+    except BaseException:
+        srv.server_close()
+        raise
     # Register in board_sessions table so GET /sessions can list all running boards.
     _db_register_session(operator_id, real_port, token)
     try:
@@ -335,10 +554,10 @@ def serve_forever(port: int = DEFAULT_PORT, operator_id: str | None = None) -> N
 
 def _db_register_session(operator_id: str, port: int, token: str) -> None:
     try:
-        store = Store(paths.db_path())
+        store = _open_runtime_store()
         sid = new_id("brd")
         # H3: store sha256(token) so DB exposure does not leak usable tokens.
-        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        token_hash = _token_digest(token)
         with store.write() as c:
             c.execute(
                 "INSERT OR REPLACE INTO board_sessions(session_id, operator_id, port, token, pid, started_at) "
@@ -351,7 +570,7 @@ def _db_register_session(operator_id: str, port: int, token: str) -> None:
 
 def _db_unregister_session(port: int) -> None:
     try:
-        store = Store(paths.db_path())
+        store = _open_runtime_store()
         with store.write() as c:
             c.execute("DELETE FROM board_sessions WHERE port=?", (port,))
         store.close()
@@ -375,10 +594,10 @@ def ensure(launcher_cmd: list | None = None, timeout: float = 15.0, operator_id:
     sf = state_file(operator_id)
     if sf.exists():
         try:
-            info = json.loads(sf.read_text(encoding="utf-8"))
+            info = _read_state(sf)
             if _alive(info):
                 return url_for(info["port"], info["token"])
-        except ValueError:
+        except (ValueError, OSError, KeyError):
             pass
         sf.unlink(missing_ok=True)
     cmd = launcher_cmd or [sys.executable, "-m", "nowuseeme", "board", "--serve"]
@@ -396,10 +615,10 @@ def ensure(launcher_cmd: list | None = None, timeout: float = 15.0, operator_id:
     while time.time() < deadline:
         if sf.exists():
             try:
-                info = json.loads(sf.read_text(encoding="utf-8"))
+                info = _read_state(sf)
                 if _alive(info):
                     return url_for(info["port"], info["token"])
-            except ValueError:
+            except (ValueError, OSError, KeyError):
                 pass
         time.sleep(0.2)
     raise RuntimeError("o painel não iniciou; rode `now-u-see-me board --serve` para ver o motivo")
@@ -411,13 +630,17 @@ def stop(operator_id: str | None = None) -> bool:
     if not sf.exists():
         return False
     try:
-        info = json.loads(sf.read_text(encoding="utf-8"))
+        info = _read_state(sf)
         pid = int(info["pid"])
+    except (ValueError, KeyError, OSError):
+        sf.unlink(missing_ok=True)
+        return False
+    try:
         if os.name == "nt":
             subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
         else:
             os.kill(pid, 15)
-    except (ValueError, KeyError, OSError):
+    except OSError:
         pass
     sf.unlink(missing_ok=True)
     return True
