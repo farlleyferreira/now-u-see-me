@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
+import math
 import time
 import zlib
 from collections import defaultdict
@@ -77,6 +79,22 @@ DEFAULT_EXPECTATION_BANDS = {
 }
 DEFAULT_ESTIMATE_TARGETS_S = {"low": 2 * 3600, "medium": 8 * 3600, "high": 24 * 3600}
 
+# Size caps (#45): bounded configurability in meta, no unbounded strings/lists.
+MAX_BAND_ENTRIES = 100
+MAX_DENYLIST_ENTRIES = 200
+MAX_DENYLIST_TOKEN_LEN = 4096
+
+
+def _is_finite_number(value) -> bool:
+    """True only for real finite numbers: rejects bool, NaN and +/-Infinity (#44)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _redacted_root_label(root: str) -> str:
+    """Denylist reason for a project root without exposing the local path (#44/M44)."""
+    digest = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:12]
+    return f"denylist:project_root:#{digest}"
+
 # #102: every metric shown in the report has a formula and tooltip (pt-BR).
 GLOSSARY = (
     {"key": "lead_time", "term": "Tempo de entrega (lead time)",
@@ -146,7 +164,7 @@ def get_expectation_bands(store: Store) -> dict:
             if isinstance(val, dict):
                 merged = dict(bands.get(key) or {})
                 for k in ("warn", "bad"):
-                    if isinstance(val.get(k), (int, float)):
+                    if _is_finite_number(val.get(k)):
                         merged[k] = float(val[k])
                 if val.get("direction") in ("lower_is_better", "higher_is_better"):
                     merged["direction"] = val["direction"]
@@ -158,6 +176,8 @@ def set_expectation_bands(store: Store, bands: dict) -> dict:
     """Persist expectation band overrides (warn/bad/direction) in meta; returns effective bands."""
     if not isinstance(bands, dict):
         raise ValueError("bands must be an object")
+    if len(bands) > MAX_BAND_ENTRIES:
+        raise ValueError(f"bands exceed maximum of {MAX_BAND_ENTRIES} entries")
     clean: dict = {}
     for key, val in bands.items():
         if not isinstance(key, str) or not isinstance(val, dict):
@@ -165,9 +185,9 @@ def set_expectation_bands(store: Store, bands: dict) -> dict:
         entry: dict = {}
         for k in ("warn", "bad"):
             if k in val:
-                if not isinstance(val[k], (int, float)):
-                    raise ValueError(f"{key}.{k} must be numeric")
-                entry[k] = val[k]
+                if not _is_finite_number(val[k]):
+                    raise ValueError(f"{key}.{k} must be a finite number")
+                entry[k] = float(val[k])
         if "direction" in val:
             if val["direction"] not in ("lower_is_better", "higher_is_better"):
                 raise ValueError(f"{key}.direction invalid")
@@ -183,7 +203,8 @@ def get_estimate_targets(store: Store) -> dict:
     if isinstance(raw, dict):
         for k in targets:
             val = raw.get(k)
-            if isinstance(val, (int, float)) and val > 0:
+            if (isinstance(val, (int, float)) and not isinstance(val, bool)
+                    and math.isfinite(val) and val > 0):
                 targets[k] = float(val)
     return targets
 
@@ -195,9 +216,9 @@ def set_estimate_targets(store: Store, targets: dict) -> dict:
     for k, v in targets.items():
         if k not in DEFAULT_ESTIMATE_TARGETS_S:
             raise ValueError(f"unknown estimate class {k!r}")
-        if not isinstance(v, (int, float)) or v <= 0:
-            raise ValueError(f"{k} target must be a positive number")
-        clean[k] = v
+        if not _is_finite_number(v) or v <= 0:
+            raise ValueError(f"{k} target must be a positive finite number")
+        clean[k] = float(v)
     _meta_set(store, ESTIMATE_TARGETS_META_KEY, clean)
     return get_estimate_targets(store)
 
@@ -212,6 +233,10 @@ def get_metrics_denylist(store: Store) -> list:
 def set_metrics_denylist(store: Store, entries: list) -> list:
     if not isinstance(entries, list) or not all(isinstance(x, str) and x.strip() for x in entries):
         raise ValueError("denylist must be a list of non-empty strings")
+    if len(entries) > MAX_DENYLIST_ENTRIES:
+        raise ValueError(f"denylist exceeds maximum of {MAX_DENYLIST_ENTRIES} entries")
+    if any(len(x.strip()) > MAX_DENYLIST_TOKEN_LEN for x in entries):
+        raise ValueError(f"denylist token exceeds maximum length of {MAX_DENYLIST_TOKEN_LEN}")
     clean = sorted({x.strip() for x in entries})
     _meta_set(store, DENYLIST_META_KEY, clean)
     return clean
@@ -240,19 +265,25 @@ def _percentiles_for(values) -> dict:
 
 def _band_status(value, band: dict | None) -> str:
     """good / warn / bad / neutral according to a configurable expectation band."""
-    if value is None or not band:
+    if not _is_finite_number(value) or not band:
         return "neutral"
     direction = band.get("direction", "lower_is_better")
     warn, bad = band.get("warn"), band.get("bad")
+    # Bands with missing, bool or non-finite thresholds are invalid: never grade as good.
+    if warn is None and bad is None:
+        return "neutral"
+    if (warn is not None and not _is_finite_number(warn)) or \
+            (bad is not None and not _is_finite_number(bad)):
+        return "neutral"
     if direction == "higher_is_better":
-        if isinstance(bad, (int, float)) and value < bad:
+        if _is_finite_number(bad) and value < bad:
             return "bad"
-        if isinstance(warn, (int, float)) and value < warn:
+        if _is_finite_number(warn) and value < warn:
             return "warn"
         return "good"
-    if isinstance(bad, (int, float)) and value > bad:
+    if _is_finite_number(bad) and value > bad:
         return "bad"
-    if isinstance(warn, (int, float)) and value > warn:
+    if _is_finite_number(warn) and value > warn:
         return "warn"
     return "good"
 
@@ -277,20 +308,50 @@ def _exclusion_info(store: Store, demand_row) -> list:
         reasons.append("is_kit_cycle")
     proj = store.conn.execute("SELECT id, name, root FROM projects WHERE id=?",
                               (demand_row["project_id"],)).fetchone()
-    tokens = get_metrics_denylist(store)
-    if proj is not None:
-        for token in tokens:
-            if token == demand_row["id"]:
-                reasons.append(f"denylist:demand:{token}")
-            elif token == proj["id"]:
-                reasons.append(f"denylist:project_id:{token}")
-            elif token == proj["root"]:
-                reasons.append(f"denylist:project_root:{token}")
-            elif token == proj["name"]:
-                reasons.append(f"denylist:project_name:{token}")
-    elif demand_row["id"] in tokens:
-        reasons.append(f"denylist:demand:{demand_row['id']}")
+    for token in get_metrics_denylist(store):
+        reason = _denylist_match(token, demand_row["id"], proj)
+        if reason and reason not in reasons:
+            reasons.append(reason)
     return reasons
+
+
+_DENYLIST_PREFIXES = ("demand:", "project_id:", "project:", "project_root:", "root:",
+                      "project_name:", "name:")
+
+
+def _denylist_match(token: str, demand_id: str, proj) -> str | None:
+    """Match one denylist token; reason never exposes a raw local path (#44/M44, #46).
+
+    Explicit prefixes: demand:, project:/project_id:, root:/project_root:, name:/project_name:.
+    Bare tokens match demand id, project id and project root only — a bare project name never
+    matches (project name requires the explicit name:/project_name: prefix).
+    """
+    prefix, value = None, token
+    for p in _DENYLIST_PREFIXES:
+        if token.startswith(p):
+            prefix, value = p, token[len(p):].strip()
+            break
+    if prefix == "demand:":
+        return f"denylist:demand:{value}" if value == demand_id else None
+    if prefix in ("project:", "project_id:"):
+        return f"denylist:project_id:{value}" if proj is not None and value == proj["id"] else None
+    if prefix in ("root:", "project_root:"):
+        if proj is not None and value == proj["root"]:
+            return _redacted_root_label(value)
+        return None
+    if prefix in ("name:", "project_name:"):
+        if proj is not None and value == proj["name"]:
+            return f"denylist:project_name:{value}"
+        return None
+    # unprefixed token: ids and root only (never bare project name)
+    if token == demand_id:
+        return f"denylist:demand:{token}"
+    if proj is not None:
+        if token == proj["id"]:
+            return f"denylist:project_id:{token}"
+        if token == proj["root"]:
+            return _redacted_root_label(token)
+    return None
 
 
 def _scope_demands(store: Store, project_id: str):

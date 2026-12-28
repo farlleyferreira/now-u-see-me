@@ -332,6 +332,101 @@ class ReportMetricsTest(TempHome):
         with self.assertRaises(ValueError):
             report.set_expectation_bands(self.store, {"x": {"direction": "sideways"}})
 
+    # ---- QA FAIL M44: raw project root never leaves excluded_reasons/renders ----------------
+    def test_project_root_denylist_reason_redacted_while_exclusion_works(self):
+        root = str(self.home)
+        report.set_metrics_denylist(self.store, [root])
+        data = report.compute(self.store, self.did)
+        m = data["metrics"]
+        self.assertTrue(m["excluded"])
+        self.assertTrue(any(r.startswith("denylist:project_root:#") for r in m["excluded_reasons"]))
+        self.assertNotIn(root, json.dumps(m["excluded_reasons"], ensure_ascii=False))
+        self.assertNotIn(root, json.dumps(data, ensure_ascii=False, default=str))
+        html = report.render_html(data)
+        md = report.render_markdown(data)
+        self.assertNotIn(root, html)
+        self.assertNotIn(root, md)
+        # explicit root: prefix goes through the same redaction
+        for token in (f"root:{root}", f"project_root:{root}"):
+            report.set_metrics_denylist(self.store, [token])
+            data2 = report.compute(self.store, self.did)
+            self.assertTrue(any(r.startswith("denylist:project_root:#")
+                                for r in data2["excluded_reasons"]))
+            self.assertNotIn(root, json.dumps(data2["excluded_reasons"], ensure_ascii=False))
+            self.assertNotIn(root, report.render_html(data2))
+            self.assertNotIn(root, report.render_markdown(data2))
+
+    # ---- QA FAIL L44: reject bool and non-finite values in bands and targets ----------------
+    def test_bands_and_estimate_targets_reject_bool_and_non_finite(self):
+        for bad in (True, False, float("nan"), float("inf"), float("-inf")):
+            for field in ("warn", "bad"):
+                with self.assertRaises(ValueError):
+                    report.set_expectation_bands(self.store, {"lead_time_p50_s": {field: bad}})
+            for cls in ("low", "medium", "high"):
+                with self.assertRaises(ValueError):
+                    report.set_estimate_targets(self.store, {cls: bad})
+        for bad in (0, 0.0, -1, -0.5):
+            with self.assertRaises(ValueError):
+                report.set_estimate_targets(self.store, {"low": bad})
+        bands = report.set_expectation_bands(self.store, {"lead_time_p50_s": {"warn": 1, "bad": 2}})
+        self.assertEqual(bands["lead_time_p50_s"]["warn"], 1.0)
+        self.assertEqual(bands["lead_time_p50_s"]["bad"], 2.0)
+        targets = report.set_estimate_targets(self.store, {"high": 1.5, "low": 120})
+        self.assertEqual(targets["high"], 1.5)
+        self.assertEqual(targets["low"], 120.0)
+        # Corrupt meta written directly is ignored and falls back to the defaults.
+        report._meta_set(self.store, report.BANDS_META_KEY,
+                         {"lead_time_p50_s": {"warn": float("nan"), "bad": float("inf")}})
+        effective = report.get_expectation_bands(self.store)
+        self.assertEqual(effective["lead_time_p50_s"]["warn"],
+                         report.DEFAULT_EXPECTATION_BANDS["lead_time_p50_s"]["warn"])
+        self.assertEqual(effective["lead_time_p50_s"]["bad"],
+                         report.DEFAULT_EXPECTATION_BANDS["lead_time_p50_s"]["bad"])
+        report._meta_set(self.store, report.ESTIMATE_TARGETS_META_KEY,
+                         {"low": True, "medium": float("nan"), "high": float("inf")})
+        eff_targets = report.get_estimate_targets(self.store)
+        for k in ("low", "medium", "high"):
+            self.assertEqual(eff_targets[k], report.DEFAULT_ESTIMATE_TARGETS_S[k])
+        # Non-finite thresholds never grade a value as good.
+        self.assertEqual(report._band_status(999999, {"warn": float("nan"), "bad": float("nan")}),
+                         "neutral")
+
+    # ---- QA FAIL L46: explicit prefixes; bare project name never matches --------------------
+    def test_denylist_prefixes_and_bare_project_name_rejected(self):
+        # bare project name must NOT exclude anymore
+        report.set_metrics_denylist(self.store, ["demo"])
+        m = report.compute_metrics(self.store, self.did)
+        self.assertFalse(m["excluded"])
+        self.assertEqual(m["excluded_reasons"], [])
+        # explicit name prefix excludes
+        report.set_metrics_denylist(self.store, ["name:demo"])
+        m = report.compute_metrics(self.store, self.did)
+        self.assertTrue(m["excluded"])
+        self.assertIn("denylist:project_name:demo", m["excluded_reasons"])
+        # explicit demand/project prefixes
+        for token, expected in ((f"demand:{self.did}", f"denylist:demand:{self.did}"),
+                                (f"project:{self.pid}", f"denylist:project_id:{self.pid}"),
+                                (f"project_id:{self.pid}", f"denylist:project_id:{self.pid}")):
+            report.set_metrics_denylist(self.store, [token])
+            m = report.compute_metrics(self.store, self.did)
+            self.assertTrue(m["excluded"])
+            self.assertIn(expected, m["excluded_reasons"])
+        # bare ids and bare root still exclude (backward compatible)
+        for token in (self.did, self.pid, str(self.home)):
+            report.set_metrics_denylist(self.store, [token])
+            m = report.compute_metrics(self.store, self.did)
+            self.assertTrue(m["excluded"])
+
+    # ---- optional L45: size caps ------------------------------------------------------------
+    def test_denylist_and_bands_size_caps(self):
+        with self.assertRaises(ValueError):
+            report.set_metrics_denylist(self.store, [f"t{i}" for i in range(report.MAX_DENYLIST_ENTRIES + 1)])
+        with self.assertRaises(ValueError):
+            report.set_metrics_denylist(self.store, ["x" * (report.MAX_DENYLIST_TOKEN_LEN + 1)])
+        with self.assertRaises(ValueError):
+            report.set_expectation_bands(
+                self.store, {f"k{i}": {"warn": 1} for i in range(report.MAX_BAND_ENTRIES + 1)})
+
 
 if __name__ == "__main__":
     unittest.main()
