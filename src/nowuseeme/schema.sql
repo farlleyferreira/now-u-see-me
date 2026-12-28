@@ -161,5 +161,17 @@ CREATE INDEX IF NOT EXISTS ix_security_findings_demand ON security_findings(dema
 CREATE INDEX IF NOT EXISTS ix_security_findings_card ON security_findings(card_id);
 CREATE INDEX IF NOT EXISTS ix_atlas_rules_demand ON atlas_rules(demand_id);
 CREATE INDEX IF NOT EXISTS ix_atlas_tech_demand ON atlas_tech(demand_id);
+CREATE TABLE IF NOT EXISTS notifications(
+  id TEXT PRIMARY KEY,
+  demand_id TEXT,
+  item_kind TEXT NOT NULL CHECK (item_kind IN ('pending_gate','blocked_card','operator_mention')),
+  item_ref TEXT NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'outbox',
+  sent_at REAL NOT NULL,
+  acknowledged_at REAL,
+  batch_id TEXT);
+
+CREATE INDEX IF NOT EXISTS ix_notifications_demand ON notifications(demand_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_notifications_item ON notifications(item_kind, item_ref);
 CREATE INDEX IF NOT EXISTS ix_cards_demand ON cards(demand_id);
 CREATE INDEX IF NOT EXISTS ix_transitions_demand ON transitions(demand_id, id);

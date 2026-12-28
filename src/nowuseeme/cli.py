@@ -133,6 +133,15 @@ def _parser() -> argparse.ArgumentParser:
     sp.add_argument("--check", action="store_true",
                     help="verificar se o bloco está atualizado sem escrever (sai 1 se desatualizado)")
     sp.add_argument("--json", action="store_true")
+    sp = sub.add_parser("notify", help="emitir lembretes locais para pendências com mais de 8h")
+    sp.add_argument("--json", action="store_true")
+    sp = sub.add_parser("notify-list", help="listar recibos de lembretes")
+    sp.add_argument("--demand")
+    sp.add_argument("--unacked-only", action="store_true")
+    sp.add_argument("--json", action="store_true")
+    sp = sub.add_parser("notify-ack", help="confirmar recebimento de um lembrete")
+    sp.add_argument("notification_id")
+    sp.add_argument("--json", action="store_true")
     return p
 
 
@@ -419,6 +428,21 @@ def _run(args) -> int:
             print("error: sandbox requires a command after --", file=sys.stderr)
             return 2
         return run_in_sandbox(cmd)
+    if args.cmd in ("notify", "notify-list", "notify-ack"):
+        from . import notify
+        store = open_service().store
+        try:
+            if args.cmd == "notify":
+                data = {"batches": notify.run_watchdog(store)}
+            elif args.cmd == "notify-list":
+                data = {"notifications": notify.list_notifications(store, args.demand, args.unacked_only)}
+            else:
+                notify.acknowledge(store, args.notification_id)
+                data = {"acknowledged": args.notification_id}
+            _out(args, data, json.dumps(data, indent=2, ensure_ascii=False))
+        finally:
+            store.close()
+        return 0
     if args.cmd == "health":
         from pathlib import Path
         svc = open_service()

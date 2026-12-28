@@ -370,8 +370,8 @@ class AtlasMaskingTest(SecurityBase):
 
 
 class ThreatModelTest(TempHome):
-    def test_schema_version_is_11_and_tables_exist(self):
-        self.assertEqual(SCHEMA_VERSION, 11)
+    def test_schema_version_is_12_and_tables_exist(self):
+        self.assertEqual(SCHEMA_VERSION, 12)
         store = Store(paths.db_path())
         try:
             tm = {r["name"] for r in store.conn.execute("PRAGMA table_info(threat_models)")}
@@ -396,7 +396,7 @@ class ThreatModelTest(TempHome):
         backups = self.home / "backups"
         store = Store(db, backup_dir=backups)
         try:
-            self.assertEqual(store.schema_version(), 11)
+            self.assertEqual(store.schema_version(), 12)
             names = {r[0] for r in store.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("threat_models", names)
             self.assertIn("security_findings", names)
@@ -425,7 +425,7 @@ class ThreatModelTest(TempHome):
             conn.close()
         store = Store(db, backup_dir=backups)
         try:
-            self.assertEqual(store.schema_version(), 11)
+            self.assertEqual(store.schema_version(), 12)
         finally:
             store.close()
 
@@ -438,7 +438,7 @@ class ThreatModelTest(TempHome):
         store.close()
         store = Store(db)
         try:
-            self.assertEqual(store.schema_version(), 11)
+            self.assertEqual(store.schema_version(), 12)
             names = {r[0] for r in store.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("threat_models", names)
             self.assertIn("security_findings", names)

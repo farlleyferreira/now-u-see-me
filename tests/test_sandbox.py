@@ -6,6 +6,7 @@ import sys
 import shutil
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.support import TempHome
 
@@ -133,7 +134,8 @@ class SandboxRefusalTest(TempHome):
                 store = Store(tmp_dir / "nowuseeme.db", backup_dir=tmp_dir / "backups")
                 svc = Service(store, load_flow())
                 normal_root = str(tmp_dir / "my-real-project")
-                pid = svc.register_project("real-proj", normal_root)
+                with mock.patch("nowuseeme.paths.journal_dir", return_value=tmp_dir / "journal"):
+                    pid = svc.register_project("real-proj", normal_root)
                 self.assertTrue(pid.startswith("prj_"))
             finally:
                 store.close()

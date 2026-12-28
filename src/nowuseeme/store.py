@@ -9,7 +9,7 @@ import uuid
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 # Upgrades applied in order to databases created by older versions (schema.sql always holds the latest shape).
 _UPGRADES = {
@@ -110,6 +110,19 @@ _UPGRADES = {
         "updated_at REAL NOT NULL)",
         "CREATE INDEX IF NOT EXISTS ix_security_findings_demand ON security_findings(demand_id)",
         "CREATE INDEX IF NOT EXISTS ix_security_findings_card ON security_findings(card_id)",
+    ],
+    12: [
+        "CREATE TABLE IF NOT EXISTS notifications("
+        "id TEXT PRIMARY KEY, "
+        "demand_id TEXT, "
+        "item_kind TEXT NOT NULL CHECK (item_kind IN ('pending_gate','blocked_card','operator_mention')), "
+        "item_ref TEXT NOT NULL, "
+        "channel TEXT NOT NULL DEFAULT 'outbox', "
+        "sent_at REAL NOT NULL, "
+        "acknowledged_at REAL, "
+        "batch_id TEXT)",
+        "CREATE INDEX IF NOT EXISTS ix_notifications_demand ON notifications(demand_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_notifications_item ON notifications(item_kind, item_ref)",
     ],
 }
 

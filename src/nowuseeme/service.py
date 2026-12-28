@@ -20,7 +20,7 @@ _MENTION = re.compile(r"@([a-z]+(?:-[a-z]+)*-agent)\b")
 APPROVED = ("approved", "approved_with_condition")
 VERDICTS = ("approved", "rejected", "approved_with_condition")
 DEMAND_TABLES = ("messages", "decisions", "documents", "cards", "criteria", "transitions", "evidence", "runs",
-                 "claims", "cycle_snapshots", "threat_models", "security_findings")
+                 "claims", "cycle_snapshots", "threat_models", "security_findings", "notifications")
 MESSAGE_KINDS = ("message", "consult", "intervention", "handoff", "system")
 LEVELS = ("epic", "task", "subtask")
 SCORES = (None, "low", "medium", "high")
