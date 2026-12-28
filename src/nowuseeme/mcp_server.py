@@ -114,7 +114,8 @@ TOOLS = {
                                        severity={"type": "string", "enum": list(security.SEVERITIES)})),
     "nusm_triage_finding": ("Triage a security/secret finding. status=open|resolved|false_positive|accepted|redacted. "
                             "resolved requires evidence_id; accepted (owner acceptance) requires accepted_by and "
-                            "note; secret findings triage with redacted/false_positive/accepted.",
+                            "note, and critical/high findings may only be accepted by actor=operator "
+                            "(otherwise operator_required); secret findings triage with redacted/false_positive/accepted.",
                             _obj(["finding_id", "status", "actor"], finding_id=S, actor=S, accepted_by=S, note=S,
                                  evidence_id=S,
                                  status={"type": "string", "enum": list(security.FINDING_STATUSES)})),

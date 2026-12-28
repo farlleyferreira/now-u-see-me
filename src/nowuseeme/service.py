@@ -323,7 +323,8 @@ class Service:
         return fid
 
     def triage_finding(self, finding_id, status, actor, accepted_by=None, note=None, evidence_id=None):
-        """Triage a finding. resolved requires evidence; accepted requires accepted_by and note."""
+        """Triage a finding. resolved requires evidence; accepted requires accepted_by and note;
+        accepting a critical/high finding requires actor=operator (FINDING-M17)."""
         if actor not in security.FINDING_ACTORS:
             raise Refused("wrong_role", f"{actor} cannot triage security findings")
         self._choice("status", status, security.FINDING_STATUSES)
@@ -337,6 +338,19 @@ class Service:
                 raise Refused("acceptance_required", "accepted status needs accepted_by (owner)")
             if not note:
                 raise Refused("acceptance_required", "accepted status needs a recorded acceptance note")
+            if security.severity_blocks(row["severity"]):
+                if actor != "operator":
+                    raise Refused(
+                        "operator_required",
+                        f"{row['severity']} finding acceptance requires actor=operator; "
+                        f"{actor} cannot accept a blocking finding")
+                label = accepted_by.strip().lower()
+                if not (label in ("operator", "operador")
+                        or label.startswith(("operator ", "operator(", "operator:", "operator-",
+                                             "operador ", "operador(", "operador:", "operador-"))):
+                    raise Refused(
+                        "operator_required",
+                        f"{row['severity']} finding acceptance requires accepted_by=operator")
         if evidence_id:
             ev = self._one("SELECT demand_id, card_id FROM evidence WHERE id=?", (evidence_id,))
             if ev is None or ev["demand_id"] != row["demand_id"]:

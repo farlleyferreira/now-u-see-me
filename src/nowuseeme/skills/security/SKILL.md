@@ -43,9 +43,10 @@ Policy is enforced by code: record structured findings with
 (detail/location masked before storage). Open `critical`/`high` findings block `security -> qa`
 (`security_finding_open`); `medium`/`low` never block. Triage with
 `nusm_triage_finding(finding_id, status, actor, accepted_by, note, evidence_id)`: `resolved` needs
-`evidence_id`; `accepted` (owner acceptance) needs `accepted_by` and `note`; secret triage uses
-`redacted` / `false_positive` / `accepted`. See `docs/security/severity-policy.md` and
-`docs/security/secret-scanning-triage.md`.
+`evidence_id`; `accepted` (owner acceptance) needs `accepted_by` and `note`, and for `critical`/`high`
+findings only the operator may accept (`actor="operator"`, `accepted_by` naming the operator; otherwise
+`operator_required`); secret triage uses `redacted` / `false_positive` / `accepted`. See
+`docs/security/severity-policy.md` and `docs/security/secret-scanning-triage.md`.
 
 ## Secret scanning
 

@@ -198,7 +198,17 @@ class SecurityFindingSeverityTest(SecurityBase):
         with self.assertRaises(Refused) as cm:
             self.svc.triage_finding(fid, "accepted", "security-agent", note="aceito")
         self.assertEqual(cm.exception.code, "acceptance_required")
-        self.svc.triage_finding(fid, "accepted", "security-agent", accepted_by="operator",
+        # FINDING-M17: security-agent cannot accept a blocking finding, even via free-text accepted_by.
+        with self.assertRaises(Refused) as cm:
+            self.svc.triage_finding(fid, "accepted", "security-agent", accepted_by="operator",
+                                    note="risco aceito pelo dono")
+        self.assertEqual(cm.exception.code, "operator_required")
+        row = self.store.conn.execute("SELECT * FROM security_findings WHERE id=?", (fid,)).fetchone()
+        self.assertEqual((row["status"], row["acceptance_by"]), ("open", None))
+        with self.assertRaises(Refused) as cm:
+            self.svc.move_card(self.card, "qa", actor="security-agent")
+        self.assertEqual(cm.exception.code, "security_finding_open")
+        self.svc.triage_finding(fid, "accepted", "operator", accepted_by="operator",
                                 note="risco aceito pelo dono")
         row = self.store.conn.execute("SELECT * FROM security_findings WHERE id=?", (fid,)).fetchone()
         self.assertEqual((row["status"], row["acceptance_by"]), ("accepted", "operator"))
@@ -231,6 +241,42 @@ class SecurityFindingSeverityTest(SecurityBase):
                                       (fid,)).fetchone()
         self.assertEqual(tuple(row), ("resolved", ev))
         self.svc.move_card(self.card, "qa", actor="security-agent")
+
+    def test_finding_m17_blocking_acceptance_requires_operator(self):
+        self.to_security()
+        for severity in ("critical", "high"):
+            with self.subTest(severity=severity):
+                fid = self.add(severity)
+                for accepted_by in ("operator", "security-agent"):
+                    with self.assertRaises(Refused) as cm:
+                        self.svc.triage_finding(fid, "accepted", "security-agent",
+                                                accepted_by=accepted_by, note="auto aceite")
+                    self.assertEqual(cm.exception.code, "operator_required")
+                with self.assertRaises(Refused) as cm:
+                    self.svc.triage_finding(fid, "accepted", "operator", accepted_by="security-agent",
+                                            note="aceite do dono")
+                self.assertEqual(cm.exception.code, "operator_required")
+                row = self.store.conn.execute(
+                    "SELECT status, acceptance_by FROM security_findings WHERE id=?", (fid,)).fetchone()
+                self.assertEqual((row["status"], row["acceptance_by"]), ("open", None))
+                self.svc.triage_finding(fid, "accepted", "operator", accepted_by="operator",
+                                        note="risco aceito pelo operador")
+                row = self.store.conn.execute(
+                    "SELECT status, acceptance_by FROM security_findings WHERE id=?", (fid,)).fetchone()
+                self.assertEqual((row["status"], row["acceptance_by"]), ("accepted", "operator"))
+
+    def test_finding_m17_medium_low_acceptance_keeps_current_actors(self):
+        self.to_security()
+        for severity in ("medium", "low"):
+            with self.subTest(severity=severity):
+                fid = self.add(severity, kind="other", detail="risco baixo", card=False)
+                self.svc.triage_finding(fid, "accepted", "security-agent", accepted_by="operator",
+                                        note="aceite registrado")
+                row = self.store.conn.execute(
+                    "SELECT status, acceptance_by FROM security_findings WHERE id=?", (fid,)).fetchone()
+                self.assertEqual((row["status"], row["acceptance_by"]), ("accepted", "operator"))
+                self.svc.triage_finding(fid, "accepted", "operator", accepted_by="operator",
+                                        note="aceite do operador")
 
     def test_secret_triage_statuses_and_actor_roles(self):
         self.to_security()
@@ -482,8 +528,13 @@ class ThreatModelServiceTest(SecurityBase):
         fid = out["finding_id"]
         self.assertEqual(self.store.conn.execute("SELECT status FROM security_findings WHERE id=?",
                                                  (fid,)).fetchone()[0], "open")
+        with self.assertRaises(Refused) as cm:
+            mcp_server.call(self.svc, "nusm_triage_finding", {
+                "finding_id": fid, "status": "accepted", "actor": "security-agent",
+                "accepted_by": "operator", "note": "aceite do dono"})
+        self.assertEqual(cm.exception.code, "operator_required")
         tri = mcp_server.call(self.svc, "nusm_triage_finding", {
-            "finding_id": fid, "status": "accepted", "actor": "security-agent",
+            "finding_id": fid, "status": "accepted", "actor": "operator",
             "accepted_by": "operator", "note": "aceite do dono"})
         self.assertEqual(tri["status"], "accepted")
         order = self.svc.record_operator_message("apagar dados da demanda", "s1", self.did)

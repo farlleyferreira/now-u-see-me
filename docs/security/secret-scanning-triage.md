@@ -29,7 +29,7 @@ Depois, `nusm_triage_finding(finding_id, status, actor, accepted_by, note, evide
 | `redacted` | O segredo foi removido/mascarado no código ou na configuração | — |
 | `false_positive` | Não é segredo real (ex.: valor fictício de teste) | `note` recomendada |
 | `resolved` | Correção comprovada | `evidence_id` de evidência da mesma demanda/card |
-| `accepted` | **Aceite registrado do dono** (risco residual conhecido) | `accepted_by` (dono, ex.: `operator`) e `note` |
+| `accepted` | **Aceite registrado do dono** (risco residual conhecido) | `accepted_by` (dono, ex.: `operator`) e `note`; em achados `critical`/`high`, `actor="operator"` (`operator_required`) |
 | `open` | Reabre o achado | `actor` `security-agent` ou `operator` |
 
 - Apenas `security-agent` registra achados; a triagem aceita `security-agent` ou `operator`.

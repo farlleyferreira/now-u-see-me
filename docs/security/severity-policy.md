@@ -21,7 +21,9 @@ Constantes em `src/nowuseeme/security.py` (`SEVERITY_POLICY`, `BLOCKING_SEVERITI
   `critical`/`high` com status `open` no card (ou na demanda sem card).
 - `nusm_triage_finding`:
   - `resolved` exige `evidence_id` existente na mesma demanda (e do mesmo card, quando houver);
-  - `accepted` (aceite do dono) exige `accepted_by` e `note`;
+  - `accepted` (aceite do dono) exige `accepted_by` e `note`; achados `critical`/`high` só podem ser
+    aceitos com `actor="operator"` e `accepted_by` identificando o operador (senão
+    `operator_required`) — FINDING-M17;
   - `false_positive` e `redacted` são usados na triagem de segredos (ver
     `docs/security/secret-scanning-triage.md`);
   - achados `medium`/`low` não bloqueiam o fluxo; recomenda-se registrar disposição/sugestão.
