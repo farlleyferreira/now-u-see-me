@@ -1,6 +1,6 @@
 # Now U See Me — Matriz de paridade com o `ai-dev-team-v1.0.0`
 
-> Status: rascunho para revisão do operador · 2026-12-26
+> Status: rascunho para revisão do operador · 2026-12-26 · revisado em 2026-12-28 (reversões do operador, msgs 242/249/253)
 > Compara cada capacidade do kit original (referência local, somente leitura) com o design em `2026-12-26-now-u-see-me-design.md`.
 > Critério de "v1.0 superior" (§2 do design): nenhuma capacidade perdida sem decisão registrada + as melhorias listadas abaixo.
 
@@ -58,7 +58,7 @@
 | 33 | Kickoff headless (sem TTY) | `scripts/kickoff-headless.sh` | melhorada | §13 sessão automática modo B (comando por adaptador = builder) |
 | 34 | Gate humano de definição da demanda/PRD | `dev-team-protocol §Gates; souls/produto.md` | mantida | §6.2 GATE HUMANO 1 |
 | 35 | Gate humano de validação do design (Tech/Design Doc) | `dev-team-protocol §Gates (M/G)` | melhorada | §6.2 GATE HUMANO 2: aprovar TRD (+ threat model) |
-| 36 | Gate humano de aprovação do plano | `README §Como funciona` | removida de propósito | §6.2 revisão do plano é técnica pelo arquiteto, "não é gate humano" |
+| 36 | Gate humano de aprovação do plano | `README §Como funciona` | mantida *(operador)* | Reversão por decisão do operador (msg 242): gate `plan_review` ativo por padrão entre planejamento e execução (AD-06, AC-14); aprovação do operador via `nusm_decide` antes de qualquer card ir para dev |
 | 37 | Gate humano de validação da entrega (aceite final com relatório) | `dev-team-protocol §Fluxo canônico item 5` | removida de propósito | §6.2 Fim: "Não há aceite final adicional"; relatório de ciclo continua |
 | 38 | Triagem P/M/G que regula validação humana a jusante | `dev-team-protocol §Fluxo canônico item 2` | melhorada | §6.4 trilhas enxuta/padrão/reforçada; piso por risco de dados/segurança |
 | 39 | PRD e Tech Doc sempre existem (leves em P); triagem regula validação, não existência | `souls/produto.md; souls/arquiteto.md` | melhorada | §6.4 trilha enxuta: 1 resumo (PRD resumido + plano) e uma aprovação |
@@ -105,7 +105,7 @@
 | 70 | Board Kanban durável em SQLite (cards, dependências, eventos, runs) | `board/schema.sql; board/store.py; motor do Hermes` | melhorada | §9.1/§11.1 banco único do Now U See Me, escrito do zero |
 | 71 | Escritor único com BEGIN IMMEDIATE e vocabulário fechado de estados/eventos | `board/store.py` | mantida *(assistente)* | Sugestão adotada: manter escritor único + vocabulário fechado de transições |
 | 72 | 12 ferramentas de worker (show, comment, heartbeat, block, complete, request_review/changes, create, link, attach…) | `board/tools.py; adapters/claude-code/mcp/kanban_server.py` | melhorada | §12 repasse gravado; §11.3 checkpoints; §12 ferramenta MCP de contexto (superfície concreta = builder) |
-| 73 | CLI de operador para manipular cards (create, block, link, attach, owner) | `board/cli.py` | removida de propósito | §1 "sem operar board"; §9.1 ações só aprovar/recusar PRD/TRD; cards mudam de fase só pelo fluxo |
+| 73 | CLI de operador para manipular cards (create, block, link, attach, owner) | `board/cli.py` | mantida *(operador)* | Reversão por decisão do operador (msg 242): CLI de operador `nusm card create\|block\|prioritize\|move` (AD-07, AC-15); valida as regras de movimentação existentes |
 | 74 | Ciclo de vida todo→ready→running→(blocked)→review→done | `README §Ciclo de vida; board/store.py` | melhorada | §9.1 colunas por fase (dev → segurança → QA → validação) |
 | 75 | Handoff pai→filho (summary + metadata do pai chegam ao filho) | `dev-team-protocol §Kanban item 5` | melhorada | §12 repasse estruturado obrigatório; manager cobra repasse incompleto |
 | 76 | Anexos grandes como arquivo em disco + metadado (não blob no SQLite) | `board/store.py; dev-team-protocol item 4` | removida de propósito *(operador)* | Tudo no SQLite, inclusive evidências grandes, comprimidas (zlib) e com limite de tamanho (§11.1) |
@@ -180,7 +180,7 @@
 | 130 | Auto-melhoria: lição no card + patch na skill; lição local não viaja na branch do ciclo | `dev-team-protocol §Handoff; start-cycle §6` | mantida *(assistente)* | Sugestão adotada: lições gravadas no banco e propostas pelo manager com aprovação |
 | 131 | Sessão de conselho: consulta rápida a 1 papel | `skills/common/advisor-session (Flash consult)` | melhorada | §6.1 @agente responde na thread, registrado, sem abrir card |
 | 132 | Sessão de conselho: painel de 3–5 papéis em paralelo e stress-test adversarial | `skills/common/advisor-session (Painel/Stress-test)` | mantida *(assistente)* | Sugestão adotada: consulta a vários agentes na mesma mensagem, sem autorizar escopo |
-| 133 | Oportunidades de aprendizado para o operador | `skills/common/learning-opportunities` | removida de propósito *(assistente)* | Fora da v1.0 |
+| 133 | Oportunidades de aprendizado para o operador | `skills/common/learning-opportunities` | mantida | Implementada no escopo (AD-15, AC-19): ao fim do ciclo o manager registra `learning_opportunities` (o que foi bem, o que foi mal, o que mudar) e o relatório de ciclo apresenta a seção "Oportunidades de aprendizado" |
 | 134 | Skill de Jira por CLI | `skills/produto/jira-cli` | removida de propósito | §2 non-goal integração embutida; §9.2 via MCP do usuário |
 | 135 | Skills de projeto do repositório (.agents/skills) | `.agents/skills/README.md` | mantida *(assistente)* | Skills e instruções do próprio projeto que o runtime já carrega são respeitadas, nunca sobrescritas (§20) |
 
@@ -241,7 +241,7 @@
 | 171 | Atlas de fluxos como primeiro passo do recon | `souls/scout.md §Passo 0; skills/scout/atlas-fluxos` | melhorada | §5 dois atlas (regras de negócio e dependências técnicas) em paralelo à entrevista |
 | 172 | Formato do atlas: HTML interativo self-contained + draw.io (raia por endpoint/worker, tabela de contrato) | `skills/scout/atlas-fluxos; docs/atlas-fluxos/*; pipeline/` | mantida *(assistente)* | Atlas exportado em Markdown + HTML estático + .drawio, todos gerados por stdlib a partir do banco (§8) |
 | 173 | Reaproveitar atlas existente e reportar divergências contra o código | `skills/scout/atlas-fluxos §Ciclo` | mantida *(assistente)* | Sugestão adotada: atlas por projeto no banco, reaproveitado e atualizado por demanda |
-| 174 | Painel multi-sessão/multi-board (proposta) | `docs/flow/PROPOSTA-multi-sessao.md` | removida de propósito *(assistente)* | Fora da v1.0: um operador, board local (§9.1) |
+| 174 | Painel multi-sessão/multi-board (proposta) | `docs/flow/PROPOSTA-multi-sessao.md` | mantida *(operador)* | Reversão por decisão do operador (msg 249): multi-sessão/multi-board com múltiplos operadores por instalação e boards ativos simultâneos, isolamento por sessão e painel de navegação `/sessions` (AD-04, AC-18) |
 
 ### Segurança
 
@@ -270,7 +270,7 @@
 | 185 | Higiene de saída (não despejar logs; evidência = linha decisiva) | `souls/dev.md, qa.md, scout.md` | melhorada | §12 referências em vez de conteúdo |
 | 186 | Descrição de entrega com números, riscos e lacunas declarados | `dev-team-protocol §Critérios` | melhorada | §6.2 pronto para merge com commits, riscos, reversão |
 | 187 | Fechar um item antes de abrir o próximo; dividir correções por escopo disjunto | `dev-team-protocol itens 7-8` | mantida *(assistente)* | Sugestão adotada: regra do manager ao paralelizar |
-| 188 | Documentação histórica dos ciclos do próprio kit (PRD/plan/ADR/estado/limitações) | `docs/prd, docs/plan, docs/design, docs/context, docs/ESTADO.md, docs/RELATORIO-LIMITACOES-*.md` | removida de propósito *(assistente)* | Não é capacidade de produto; exemplos públicos usam demanda fictícia |
+| 188 | Documentação histórica dos ciclos do próprio kit (PRD/plan/ADR/estado/limitações) | `docs/prd, docs/plan, docs/design, docs/context, docs/ESTADO.md, docs/RELATORIO-LIMITACOES-*.md` | melhorada | Implementada como histórico de ciclos do kit (AD-16, AC-20): snapshots de PRD, TRD, relatório e decisões em `cycle_snapshots`, marcação `demands.is_kit_cycle` e exportação para `docs/now-u-see-me/history/<demanda>/` |
 | 189 | Guia de uso, quickstart, troubleshooting e FAQ | `GUIA-DE-USO.md; QUICKSTART.md; README.md` | mantida *(assistente)* | Sugestão adotada: README + quickstart + troubleshooting alinhados ao doctor |
 | 190 | Atribuição, contribuidores e licenças de terceiros | `ATTRIBUTION.md; CONTRIBUTORS.md` | melhorada | §17 Apache-2.0, repositório público (detalhar ATTRIBUTION) |
 
@@ -311,10 +311,12 @@
 
 | Status | Linhas |
 |---|---|
-| mantida | 90 |
-| melhorada | 81 |
-| removida de propósito | 19 |
+| mantida | 94 |
+| melhorada | 82 |
+| removida de propósito | 14 |
 | A DECIDIR | 0 |
 | **Total** | **190** |
 
 74 linhas que estavam A DECIDIR foram resolvidas em 2026-12-26: marcadas *(operador)* quando você decidiu e *(assistente)* quando é escolha do assistente, corrigível. Ver design §20.
+
+Reversão de 2026-12-28 (msgs 242, 249 e 253; PRD v7): as linhas #36 (`plan_review` gate, AC-14/AD-06), #73 (CLI de operador, AC-15/AD-07), #133 (oportunidades de aprendizado, AD-15/AC-19), #174 (multi-board/multi-sessão, AC-18/AD-04) e #188 (histórico de ciclos do kit, AC-20/AD-16) deixaram de ser "removida de propósito" e passaram ao status implementado indicado na matriz. O total fora de escopo passa de 19 para 14 itens: #28, #37, #55, #60, #76, #109, #119, #127, #134, #147, #152, #153, #167, #169. Alinhado à reavaliação do scout (msg 394).
