@@ -22,4 +22,9 @@ now-u-see-me = "nowuseeme.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-nowuseeme = ["*.sql", "*.html", "flows/*.json", "profiles/*.md", "skills/**/*"]
+nowuseeme = ["*.sql", "*.html", "flows/*.json", "profiles/*.md", "profiles/souls/*.md", "skills/**/*"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

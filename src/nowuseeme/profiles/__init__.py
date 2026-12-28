@@ -171,13 +171,9 @@ def protocol() -> str:
 
 
 def render(agent: str) -> str:
-    a = AGENTS[agent]
-    lines = [f"# You are `{agent}`", "", a["role"], "", "## You do"]
-    lines += [f"- {x}" for x in a["does"]]
-    lines += ["", "## You never"]
-    lines += [f"- {x}" for x in a["never"]]
-    return ("\n".join(lines) + "\n\n" + protocol() + "\n" + lean_budget_block(agent)
-            + "\n" + caveman_block())
+    """Return the full SOUL for *agent* by reading the pre-authored .md file."""
+    soul_file = resources.files("nowuseeme").joinpath(f"profiles/souls/{agent}.md")
+    return soul_file.read_text(encoding="utf-8")
 
 
 def lean_budget_block(agent: str) -> str:
