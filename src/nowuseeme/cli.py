@@ -122,6 +122,17 @@ def _parser() -> argparse.ArgumentParser:
         nargs=argparse.REMAINDER,
         help="command to run (after --); exit code of the command is forwarded",
     )
+    sp = sub.add_parser("health", help="gerar health.html com saúde por iniciativa/membro/global")
+    sp.add_argument("--root", required=True, help="raiz do projeto para escrita de docs/now-u-see-me/health.html")
+    sp.add_argument("--project", dest="project_id", help="project_id — omitir para agregar todos os projetos")
+    sp.add_argument("--json", action="store_true")
+    sp = sub.add_parser("export-agents-md",
+                         help="exportar contexto do projeto para o bloco nowuseeme em AGENTS.md")
+    sp.add_argument("--root", required=True, help="raiz do projeto (onde está ou será criado o AGENTS.md)")
+    sp.add_argument("--project", dest="project_id", required=True, help="project_id do projeto")
+    sp.add_argument("--check", action="store_true",
+                    help="verificar se o bloco está atualizado sem escrever (sai 1 se desatualizado)")
+    sp.add_argument("--json", action="store_true")
     return p
 
 
@@ -408,6 +419,24 @@ def _run(args) -> int:
             print("error: sandbox requires a command after --", file=sys.stderr)
             return 2
         return run_in_sandbox(cmd)
+    if args.cmd == "health":
+        from pathlib import Path
+        svc = open_service()
+        files = docs_export.export_health(svc.store, Path(args.root), args.project_id)
+        _out(args, {"written": [str(f) for f in files]},
+             "\n".join(str(f) for f in files))
+        return 0
+    if args.cmd == "export-agents-md":
+        from pathlib import Path
+        svc = open_service()
+        try:
+            notes = docs_export.export_agents_md(svc.store, args.project_id, Path(args.root),
+                                                  check=args.check)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        _out(args, {"notes": notes}, "\n".join(notes))
+        return 0
     return 2
 
 

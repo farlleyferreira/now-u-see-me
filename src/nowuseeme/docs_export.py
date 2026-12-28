@@ -535,6 +535,144 @@ def export_history(store: Store, demand_id: str | None = None) -> list:
     return written
 
 
+_AGENTS_MD_MARKER_BEGIN = "<!-- BEGIN: nowuseeme-project-context -->"
+_AGENTS_MD_MARKER_END = "<!-- END: nowuseeme-project-context -->"
+
+
+def _project_context_block(store: Store, project_id: str) -> str:
+    """Generate the nowuseeme-project-context block content (without the markers themselves)."""
+    c = store.conn
+    proj = c.execute("SELECT name, root FROM projects WHERE id=?", (project_id,)).fetchone()
+    name = proj["name"] if proj else project_id
+
+    demands = c.execute(
+        "SELECT id, title, track, phase, status FROM demands WHERE project_id=? ORDER BY created_at",
+        (project_id,)).fetchall()
+
+    # Build demand table rows
+    demand_lines = []
+    demand_lines.append("| ID | Título | Trilha | Fase | Status |")
+    demand_lines.append("|---|---|---|---|---|")
+    if demands:
+        for d in demands:
+            demand_lines.append(
+                f"| `{d['id']}` | {d['title'] or '—'} "
+                f"| {d['track'] or '—'} | {d['phase'] or '—'} | {d['status'] or '—'} |")
+    else:
+        demand_lines.append("| — | Nenhuma demanda | — | — | — |")
+
+    # Atlas summary
+    rules_count = c.execute(
+        "SELECT count(*) FROM atlas_rules WHERE project_id=?", (project_id,)).fetchone()[0]
+    tech_count = c.execute(
+        "SELECT count(*) FROM atlas_tech WHERE project_id=?", (project_id,)).fetchone()[0]
+
+    lines = [
+        f"# Now U See Me — Contexto do Projeto: {name}",
+        "",
+        "> Bloco gerado automaticamente por `now-u-see-me export-agents-md`.",
+        "> Não edite este bloco manualmente — ele será sobrescrito na próxima exportação.",
+        "",
+        "## Demandas",
+        "",
+    ]
+    lines.extend(demand_lines)
+    lines.extend([
+        "",
+        "## Atlas",
+        "",
+        f"- Regras de negócio: {rules_count} regra(s)",
+        f"- Dependências técnicas: {tech_count} componente(s)",
+        "",
+        "## Comandos principais",
+        "",
+        "```",
+        "now-u-see-me status                            # listar demandas",
+        "now-u-see-me report <demand_id>                # relatório de ciclo",
+        "now-u-see-me health [--project <project_id>]   # página de saúde HTML",
+        "now-u-see-me export <demand_id> --root <root>  # exportar documentos",
+        "now-u-see-me board                             # abrir o quadro",
+        "now-u-see-me doctor [--fix]                    # diagnóstico da instalação",
+        "```",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def export_agents_md(store: Store, project_id: str, project_root: Path,
+                     check: bool = False) -> list[str]:
+    """Write (or update) the nowuseeme-project-context block in AGENTS.md at project_root.
+
+    If AGENTS.md does not exist, it is created with only the marked block.
+    If it exists, the content inside the markers is replaced; content outside the markers
+    is left untouched. If the markers are absent, the block is appended.
+    With check=True: return the diff as a string instead of writing; raise ValueError if stale.
+    Returns list of human-readable notes.
+    """
+    project_root = Path(project_root)
+    target = project_root / "AGENTS.md"
+    block_content = _project_context_block(store, project_id)
+    new_block = f"{_AGENTS_MD_MARKER_BEGIN}\n{block_content}\n{_AGENTS_MD_MARKER_END}\n"
+
+    if not target.exists():
+        if check:
+            raise ValueError(f"{target} does not exist; run export-agents-md to generate it")
+        with open(target, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new_block)
+        return [f"AGENTS.md created at {target}"]
+
+    existing = target.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    begin_pos = existing.find(_AGENTS_MD_MARKER_BEGIN)
+    end_pos = existing.find(_AGENTS_MD_MARKER_END)
+
+    if begin_pos >= 0 and end_pos > begin_pos:
+        # Replace content between (and including) the markers
+        end_full = end_pos + len(_AGENTS_MD_MARKER_END)
+        updated = existing[:begin_pos] + new_block + existing[end_full:].lstrip("\n")
+        # Preserve trailing newline
+        if not updated.endswith("\n"):
+            updated += "\n"
+    else:
+        # Append block (no existing markers)
+        updated = (existing.rstrip("\n") + "\n\n" + new_block)
+
+    if check:
+        current_block_start = existing.find(_AGENTS_MD_MARKER_BEGIN)
+        current_block_end = existing.find(_AGENTS_MD_MARKER_END)
+        if current_block_start >= 0 and current_block_end > current_block_start:
+            current_block = existing[current_block_start:current_block_end + len(_AGENTS_MD_MARKER_END)]
+        else:
+            current_block = ""
+        if current_block.strip() != new_block.strip():
+            raise ValueError(
+                f"{target} project-context block is stale; run `now-u-see-me export-agents-md` to update")
+        return [f"{target}: context block is up to date"]
+
+    with open(target, "w", encoding="utf-8", newline="\n") as f:
+        f.write(updated)
+    return [f"AGENTS.md context block written at {target}"]
+
+
+def health_dir(project_root: Path) -> Path:
+    """Location for the project-level health page: docs/now-u-see-me/health.html."""
+    return Path(project_root) / "docs" / "now-u-see-me"
+
+
+def export_health(store: Store, project_root: Path, project_id: str | None = None) -> list:
+    """Write health.html to docs/now-u-see-me/ at project_root.
+
+    project_id=None → aggregates all projects (global view).
+    Returns list of Path objects written.
+    """
+    health_data = report.compute_project_health(store, project_id)
+    out_dir = health_dir(project_root)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    p = out_dir / "health.html"
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(report.render_health_html(health_data))
+    return [p]
+
+
 def scan_edits(store: Store, demand_id: str, project_root: Path, service) -> list:
     """Edited exports become new versions; edits on stale exports are reported, never applied."""
     notes = []
