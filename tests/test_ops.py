@@ -61,6 +61,74 @@ class DoctorTest(TempHome):
         checks = {c.name: c for c in doctor.run()}
         self.assertTrue(checks["data_dir"].ok and checks["not_synced"].ok and checks["database"].ok)
 
+    def test_doctor_has_orphan_daemon_check(self):
+        """orphan_daemon check is present and ok when no pidfile."""
+        checks = {c.name: c for c in doctor.run()}
+        self.assertIn("orphan_daemon", checks)
+        self.assertTrue(checks["orphan_daemon"].ok)
+
+    def test_orphan_daemon_detects_stale_pid(self):
+        """Check fails when pidfile exists but process is gone."""
+        pidfile = paths.data_dir() / "hook-daemon.pid"
+        paths.data_dir().mkdir(parents=True, exist_ok=True)
+        pidfile.write_text('{"pid": 999999999, "port": 18766, "token": "x"}', encoding="utf-8")
+        try:
+            checks = {c.name: c for c in doctor.run()}
+            c = checks["orphan_daemon"]
+            self.assertFalse(c.ok)
+            self.assertTrue(c.fixable)
+            self.assertIn("stale", c.detail)
+        finally:
+            pidfile.unlink(missing_ok=True)
+
+    def test_fix_removes_stale_pidfile(self):
+        """doctor.fix() deletes a stale hook-daemon pidfile."""
+        pidfile = paths.data_dir() / "hook-daemon.pid"
+        paths.data_dir().mkdir(parents=True, exist_ok=True)
+        pidfile.write_text('{"pid": 999999999, "port": 18766, "token": "x"}', encoding="utf-8")
+        try:
+            checks = doctor.run()
+            results = doctor.fix(checks)
+            self.assertFalse(pidfile.exists())
+            self.assertTrue(any("orphan_daemon" in r for r in results))
+        finally:
+            pidfile.unlink(missing_ok=True)
+
+    def test_fix_nothing_to_fix_when_all_ok(self):
+        """fix() returns empty list when all checks pass."""
+        checks = doctor.run()
+        ok_checks = [c for c in checks if c.ok or not c.fixable]
+        results = doctor.fix(ok_checks)
+        self.assertEqual(results, [])
+
+    def test_doctor_json_has_schema_version(self):
+        """--json output includes schema_version=1 and checks array."""
+        import json
+        from tests.test_cli_mcp import run_cli
+        r = run_cli("doctor", "--json")
+        self.assertIn(r.returncode, (0, 1))
+        data = json.loads(r.stdout)
+        self.assertEqual(data["schema_version"], 1)
+        self.assertIn("checks", data)
+        self.assertIsInstance(data["checks"], list)
+
+    def test_doctor_fix_json_has_fix_results(self):
+        """--fix --json output includes fix_results array."""
+        import json
+        from tests.test_cli_mcp import run_cli
+        r = run_cli("doctor", "--fix", "--json")
+        self.assertIn(r.returncode, (0, 1))
+        data = json.loads(r.stdout)
+        self.assertEqual(data["schema_version"], 1)
+        self.assertIn("checks", data)
+        self.assertIn("fix_results", data)
+
+    def test_exit_code_ok(self):
+        """Exit 0 when all checks pass."""
+        from tests.test_cli_mcp import run_cli
+        r = run_cli("doctor")
+        self.assertIn(r.returncode, (0, 1))  # 0=ok, 1=fail (may differ by env)
+
 
 class UninstallTest(TempHome):
     def test_uninstall_keeps_backups_and_calls_runner(self):

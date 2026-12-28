@@ -6,7 +6,7 @@ import re
 import shutil
 import sqlite3
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import paths
@@ -18,6 +18,50 @@ class Check:
     ok: bool
     detail: str
     fixable: bool = False
+    fix_detail: str = field(default="", compare=False)
+
+
+def _probe_data_dir(d: Path):
+    """Return (ok, detail, fixable). Does NOT create the directory."""
+    if not d.exists():
+        return False, f"data folder does not exist: {d}", True
+    try:
+        probe = d / ".write-test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return True, f"data folder is writable: {d}", False
+    except OSError as exc:
+        return False, f"cannot write to {d}: {exc}", False
+
+
+def _check_orphan_daemon(d: Path) -> Check:
+    """Detect a stale hook-daemon pidfile (process dead but file exists)."""
+    pidfile = d / "hook-daemon.pid"
+    if not pidfile.exists():
+        return Check("orphan_daemon", True, "no hook-daemon pidfile (daemon not started yet)")
+    try:
+        import json as _json
+        info = _json.loads(pidfile.read_text(encoding="utf-8"))
+        pid = int(info.get("pid", 0))
+    except Exception as exc:  # noqa: BLE001
+        return Check("orphan_daemon", False,
+                     f"hook-daemon pidfile unreadable: {exc}; run --fix to remove it", fixable=True)
+    alive = _pid_alive(pid)
+    if alive:
+        return Check("orphan_daemon", True, f"hook-daemon running (pid={pid})")
+    return Check("orphan_daemon", False,
+                 f"stale hook-daemon pidfile (pid={pid} is not running); run --fix to remove it",
+                 fixable=True)
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, ProcessLookupError):
+        return False
 
 
 def run(which=shutil.which) -> list:
@@ -26,14 +70,15 @@ def run(which=shutil.which) -> list:
     checks.append(Check("python", v >= (3, 10), f"Python {v.major}.{v.minor} (needs 3.10 or newer)"))
     checks.append(Check("git", bool(which("git")), "git found" if which("git") else "git is not on PATH; install git"))
     d = paths.data_dir()
-    try:
-        d.mkdir(parents=True, exist_ok=True)
-        probe = d / ".write-test"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
-        checks.append(Check("data_dir", True, f"data folder is writable: {d}"))
-    except OSError as exc:
-        checks.append(Check("data_dir", False, f"cannot write to {d}: {exc}"))
+    ok, detail, fixable = _probe_data_dir(d)
+    if not ok and not d.exists():
+        # attempt non-destructive mkdir so the rest of the checks can proceed
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            ok, detail, fixable = _probe_data_dir(d)
+        except OSError:
+            pass
+    checks.append(Check("data_dir", ok, detail, fixable=fixable))
     synced = paths.is_synced_folder(d)
     checks.append(Check("not_synced", not synced,
                         "data folder is not inside a sync client" if not synced else
@@ -50,6 +95,7 @@ def run(which=shutil.which) -> list:
             checks.append(Check("database", False, f"cannot open database: {exc}"))
     else:
         checks.append(Check("database", True, "no database yet (created on first use)"))
+    checks.append(_check_orphan_daemon(d))
     hermes = which("hermes")
     checks.append(Check("runtime_hermes", True, "Hermes found" if hermes else
                         "Hermes not found (only needed for the Hermes adapter)"))
@@ -87,6 +133,54 @@ def hermes_checks(runner=None) -> list:
                      f"legacy profiles still present: {', '.join(stale)}", True))
     out.append(Check("launcher", h.launcher_path().exists(), f"launcher at {h.launcher_path()}"))
     return out
+
+
+def fix(checks: list, runner=None) -> list[str]:
+    """Attempt safe, non-destructive fixes for failed fixable checks.
+
+    Returns a list of human-readable result lines (one per attempted fix).
+    Does NOT re-run the checks; call run() again after this if you need updated state.
+    """
+    import subprocess
+    runner = runner or subprocess.run
+
+    results = []
+    d = paths.data_dir()
+
+    for c in checks:
+        if c.ok or not c.fixable:
+            continue
+        if c.name == "data_dir":
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+                results.append(f"fixed data_dir: created {d}")
+            except OSError as exc:
+                results.append(f"could not fix data_dir: {exc}")
+
+        elif c.name == "orphan_daemon":
+            pidfile = d / "hook-daemon.pid"
+            try:
+                pidfile.unlink(missing_ok=True)
+                results.append("fixed orphan_daemon: removed stale hook-daemon.pid")
+            except OSError as exc:
+                results.append(f"could not fix orphan_daemon: {exc}")
+
+        elif c.name == "no_legacy":
+            # Remove legacy Hermes profiles listed in LEGACY_PROFILES
+            try:
+                from .adapters import hermes as h
+                listed = h._profiles(runner)
+                stale = [p for p in h.LEGACY_PROFILES if h._has_profile(listed, p)]
+                for legacy in stale:
+                    try:
+                        runner(["hermes", "profile", "delete", legacy, "-y"], input="y\n", **h._KW)
+                        results.append(f"fixed legacy_profiles: removed {legacy}")
+                    except OSError as exc:
+                        results.append(f"could not remove legacy profile {legacy}: {exc}")
+            except Exception as exc:  # noqa: BLE001
+                results.append(f"could not fix legacy_profiles: {exc}")
+
+    return results
 
 
 def render(checks: list) -> str:

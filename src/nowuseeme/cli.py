@@ -24,6 +24,8 @@ def _parser() -> argparse.ArgumentParser:
     for name in ("doctor", "status"):
         sp = sub.add_parser(name)
         sp.add_argument("--json", action="store_true")
+    sub._name_parser_map["doctor"].add_argument("--fix", action="store_true",
+                                                help="attempt safe fixes for failed fixable checks")
     sub.add_parser("hook", help="read a runtime hook payload (JSON) from stdin")
     sub.add_parser("mcp", help="serve the MCP server over stdio")
     sp = sub.add_parser("report")
@@ -127,7 +129,15 @@ def _run(args) -> int:
     from .app import open_service
     if args.cmd == "doctor":
         checks = doctor.run()
-        _out(args, {"checks": [c.__dict__ for c in checks]}, doctor.render(checks))
+        if getattr(args, "fix", False):
+            fix_results = doctor.fix(checks)
+            # re-run checks after attempted fixes
+            checks = doctor.run()
+            fix_summary = "\n".join(fix_results) if fix_results else "nothing to fix"
+            _out(args, {"checks": [c.__dict__ for c in checks], "fix_results": fix_results},
+                 fix_summary + "\n" + doctor.render(checks))
+        else:
+            _out(args, {"checks": [c.__dict__ for c in checks]}, doctor.render(checks))
         return 0 if all(c.ok for c in checks) else 1
     if args.cmd == "status":
         svc = open_service()
