@@ -194,11 +194,29 @@ class ClaudeCodeHeadlessSessionTest(unittest.TestCase):
 
 class CodexCapabilitiesTest(unittest.TestCase):
 
-    def test_all_caps_unknown(self):
-        """All Codex capabilities must be 'unknown' until scout eval completes."""
+    def test_assessed_values(self):
+        """Codex capabilities are assessed from adapter code + public docs (not runtime)."""
+        expected = {
+            "isolated_windows": "degraded",
+            "event_hooks": "degraded",
+            "headless": "degraded",
+            "quota_reading": "absent",
+            "thread_mentions": "degraded",
+            "model_per_role": "absent",
+        }
+        self.assertEqual(codex.CAPABILITIES, expected)
+
+    def test_no_capability_left_unknown(self):
         for key, val in codex.CAPABILITIES.items():
             with self.subTest(key=key):
-                self.assertEqual(val, "unknown", f"CAPABILITIES[{key!r}] should be 'unknown' (pending eval)")
+                self.assertIn(val, {"supported", "degraded", "absent"})
+
+    def test_every_capability_has_note_and_source(self):
+        for key in codex.CAPABILITIES:
+            with self.subTest(key=key):
+                entry = codex.CAPABILITY_NOTES[key]
+                self.assertTrue(entry["note"])
+                self.assertTrue(entry["source"].startswith("https://developers.openai.com/codex/"))
 
     def test_expected_keys_present(self):
         expected = {"isolated_windows", "event_hooks", "headless", "quota_reading", "model_per_role"}
@@ -220,7 +238,10 @@ class CodexGenerateAgentsTest(_AdapterSimBase):
     def test_agents_md_contains_capability_notice(self):
         codex.install(self.root)
         text = (self.root / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("TBD", text)
+        self.assertIn("Capability Notice", text)
+        self.assertIn("headless=degraded", text)
+        self.assertIn("not runtime-verified", text)
+        self.assertNotIn("TBD", text)
 
     def test_generate_agents_deterministic(self):
         p1 = codex.generate_agents(self.root)
@@ -253,10 +274,11 @@ class CodexGenerateAgentsTest(_AdapterSimBase):
 
 class CodexInstallUninstallTest(_AdapterSimBase):
 
-    def test_install_returns_tbd_notice(self):
+    def test_install_returns_capability_notice(self):
         steps = codex.install(self.root)
         combined = " ".join(steps)
-        self.assertIn("TBD", combined)
+        self.assertIn("not runtime-verified", combined)
+        self.assertNotIn("TBD", combined)
 
     def test_uninstall_removes_agents_md(self):
         codex.install(self.root)
