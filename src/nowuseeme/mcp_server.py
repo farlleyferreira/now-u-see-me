@@ -85,6 +85,9 @@ TOOLS = {
                            "manager-agent only; open demands only. Writes a journal entry "
                            "{type:restart_phase, from, actor, ts}.",
                            _obj(["demand_id", "actor"], demand_id=S, actor=S)),
+    "nusm_add_card_dep": ("Register a dependency between two cards in the same demand. The card_id card will not "
+                          "appear in context.cards (planned) until depends_on is done. Cycle detection is enforced.",
+                          _obj(["card_id", "depends_on"], card_id=S, depends_on=S)),
 }
 
 
@@ -149,6 +152,9 @@ def call(svc: Service, name: str, a: dict):
         return {"deleted_rows": svc.delete({"demand_id": a["demand_id"]}, a["actor"], a.get("order_message_id"))}
     if name == "nusm_restart_phase":
         return {"phase": svc.restart_phase(a["demand_id"], a["actor"])}
+    if name == "nusm_add_card_dep":
+        svc.add_card_dep(a["card_id"], a["depends_on"])
+        return {"card_id": a["card_id"], "depends_on": a["depends_on"]}
     raise KeyError(name)
 
 

@@ -9,7 +9,13 @@ CREATE TABLE IF NOT EXISTS demands(
   track TEXT CHECK (track IN ('lean','standard','reinforced')),
   phase TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('open','ready_for_merge','cancelled')),
-  branch TEXT, risk_flags TEXT NOT NULL DEFAULT '[]', created_at REAL NOT NULL, closed_at REAL);
+  branch TEXT, risk_flags TEXT NOT NULL DEFAULT '[]', created_at REAL NOT NULL, closed_at REAL,
+  wip_limit INTEGER NOT NULL DEFAULT 3);
+
+CREATE TABLE IF NOT EXISTS card_deps(
+  card_id TEXT NOT NULL,
+  depends_on TEXT NOT NULL,
+  PRIMARY KEY(card_id, depends_on));
 
 CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY AUTOINCREMENT, demand_id TEXT, author TEXT NOT NULL,

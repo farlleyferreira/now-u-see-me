@@ -28,4 +28,6 @@ def proxy_mode() -> bool:
 def open_service() -> Service:
     store = Store(paths.db_path(), backup_dir=paths.backups_dir())
     journal.replay(store)  # recover anything left by a crash
-    return Service(store, flow.load(), proxy_mode=proxy_mode)
+    cfg = load_config()
+    return Service(store, flow.load(), proxy_mode=proxy_mode,
+                   global_wip_limit=int(cfg.get("global_wip_limit", 10)))

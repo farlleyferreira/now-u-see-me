@@ -67,9 +67,11 @@ def _norm(text: str) -> str:
 
 
 class Service:
-    def __init__(self, store: Store, flow: Flow, proxy_mode: "Callable[[], bool] | bool" = False):
+    def __init__(self, store: Store, flow: Flow, proxy_mode: "Callable[[], bool] | bool" = False,
+                 global_wip_limit: int = 10):
         self.store = store
         self.flow = flow
+        self.global_wip_limit = global_wip_limit
         # Accept a bool (backward compat) or a zero-arg callable (live re-read at decision time).
         if isinstance(proxy_mode, bool):
             self._proxy_mode_fn: Callable[[], bool] = lambda v=proxy_mode: v
@@ -397,6 +399,15 @@ class Service:
         if actor not in allowed:
             raise Refused("wrong_role", f"{actor} cannot move a card {frm} -> {to_column} (allowed: {sorted(allowed)})")
         if forward:
+            if to_column == "dev":
+                demand_wip = d["wip_limit"] if "wip_limit" in d.keys() else 3
+                effective_wip = min(demand_wip, self.global_wip_limit)
+                dev_count = self._one(
+                    "SELECT count(*) FROM cards WHERE demand_id=? AND column_name='dev' AND level!='epic'",
+                    (card["demand_id"],))[0]
+                if dev_count >= effective_wip:
+                    raise Refused("wip_limit_reached",
+                                  f"WIP limit reached ({dev_count}/{effective_wip} cards already in dev)")
             ev = self._fresh_evidence(card_id, self._entered_at(card_id, frm))
             if frm == "dev" and not ev.get("commit"):
                 raise Refused("missing_evidence", "a commit must be recorded in this pass before security")
@@ -455,6 +466,29 @@ class Service:
             raise Refused("invalid", "priority must be an integer")
         ops = [{"op": "update", "table": "cards", "set": {"priority": priority}, "where": {"id": card_id}}]
         self._commit("card", ops)
+
+    def add_card_dep(self, card_id: str, depends_on: str) -> None:
+        """Register that card_id depends on depends_on completing first (planned -> dev blocked until dep is done)."""
+        card = self._card(card_id)
+        dep = self._card(depends_on)
+        if card["demand_id"] != dep["demand_id"]:
+            raise Refused("invalid", "card and dependency must belong to the same demand")
+        if card_id == depends_on:
+            raise Refused("invalid", "a card cannot depend on itself")
+        # Check for cycles: depends_on must not (transitively) depend on card_id.
+        visited: set = set()
+        queue = [depends_on]
+        while queue:
+            node = queue.pop()
+            if node == card_id:
+                raise Refused("cycle", "adding this dependency would create a cycle")
+            if node in visited:
+                continue
+            visited.add(node)
+            rows = self.store.conn.execute(
+                "SELECT depends_on FROM card_deps WHERE card_id=?", (node,)).fetchall()
+            queue.extend(r[0] for r in rows)
+        self._commit("card_dep", [self._ins("card_deps", {"card_id": card_id, "depends_on": depends_on})])
 
     def _epic_close_ops(self, card, card_id) -> list:
         """Extra ops (same journal entry) that close the parent epic once all its direct task children are done."""

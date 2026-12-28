@@ -72,13 +72,25 @@ def build(store: Store, demand_id: str, agent: str, card_id: str | None = None, 
                 gates[gate] = ("APPROVED by the operator" if ok else
                                f"NOT approved (document v{doc or '-'}, decision: {dec['verdict'] if dec else 'none'})")
         project["gates"] = gates or "no gate documents yet"
-    project["cards"] = [
+    all_cards = [
         {**{k: r[k] for k in ("id", "title", "level", "column_name", "assignee", "complexity", "impact", "risk",
                               "justification", "parent_id")},
          "is_evaluation": bool(r["is_evaluation"])}
         for r in c.execute("SELECT id, title, level, column_name, assignee, complexity, impact, risk, justification, "
                            "is_evaluation, parent_id FROM cards WHERE demand_id=? ORDER BY created_at, id",
                            (demand_id,)).fetchall()
+    ]
+    # Filter out planned cards that have unsatisfied dependencies (dep card not yet done).
+    blocked_by_dep = {
+        row[0] for row in c.execute(
+            "SELECT cd.card_id FROM card_deps cd "
+            "JOIN cards dep ON dep.id = cd.depends_on "
+            "WHERE dep.demand_id=? AND dep.column_name != 'done'",
+            (demand_id,)).fetchall()
+    }
+    project["cards"] = [
+        card for card in all_cards
+        if not (card["column_name"] == "planned" and card["id"] in blocked_by_dep)
     ]
     packet["project"] = project
 
