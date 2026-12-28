@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relatório do ciclo — v1.0 implementation plan</title>
+<style>
+  :root {
+    --bg: var(--background, #0f1115);
+    --fg: var(--foreground, #e6e8ee);
+    --muted: var(--muted-foreground, #8b93a7);
+    --link: var(--accent, #7c9cff);
+    --line: var(--border, #2a2f3a);
+    --panel: var(--card, #171a21);
+    --panel2: color-mix(in srgb, var(--fg) 6%, var(--panel));
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .page { max-width: 960px; margin: 0 auto; padding: 24px 20px 48px; display: grid; gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  h1 { margin: 0 0 10px; font-size: 21px; line-height: 1.3; overflow-wrap: anywhere; }
+  h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); }
+  h3 { margin: 18px 0 8px; font-size: 13px; color: var(--muted); }
+  .meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 18px; margin: 0; }
+  .meta div { min-width: 0; }
+  .meta dt { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+  .meta dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+  .meta .status { color: var(--link); }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; font-weight: 600; }
+  tbody tr:last-child td { border-bottom: 0; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .metrics { list-style: none; margin: 0; padding: 0; display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 16px; }
+  .metrics li { display: flex; justify-content: space-between; gap: 12px;
+    padding: 7px 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; }
+  .metrics span { color: var(--muted); }
+  .notes { margin: 0; padding-left: 20px; color: var(--muted); display: grid; gap: 6px; }
+  @media (max-width: 640px) {
+    .page { padding: 14px 12px 32px; }
+    .card { padding: 13px 12px; }
+    h1 { font-size: 18px; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="card">
+    <h1>Relatório do ciclo — v1.0 implementation plan</h1>
+    <dl class="meta">
+      <div><dt>Título</dt><dd>v1.0 implementation plan</dd></div>
+      <div><dt>ID</dt><dd>dem_4c45a8fc7d3d</dd></div>
+      <div><dt>Trilha</dt><dd>padrão</dd></div>
+      <div><dt>Status</dt><dd class="status">Aberta</dd></div>
+    </dl>
+  </header>
+  <section class="card">
+    <h2>Fluxo</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Fase</th><th class="num">Segundos</th></tr></thead>
+        <tbody><tr><td>Entrevista</td><td class="num">1209.88</td></tr><tr><td>Aprovação do PRD</td><td class="num">3444.66</td></tr><tr><td>Avaliação</td><td class="num">145.09</td></tr><tr><td>Rascunho do TRD</td><td class="num">233.73</td></tr><tr><td>Aprovação do TRD</td><td class="num">8029.14</td></tr><tr><td>Planejamento</td><td class="num">174.51</td></tr><tr><td>Revisão do plano</td><td class="num">702.87</td></tr><tr><td>Execução</td><td class="num">49312.27</td></tr><tr><td>Validação</td><td class="num">1.65</td></tr><tr><td>Pronta para merge</td><td class="num">1091.72</td></tr></tbody>
+      </table>
+    </div>
+    <h3>Métricas</h3>
+    <ul class="metrics"><li><span>Tempo de espera humana nos portões (s)</span><strong class="num">8666.27</strong></li><li><span>Ciclos dev ↔ QA</span><strong class="num">2</strong></li><li><span>Retornos de segurança</span><strong class="num">2</strong></li><li><span>Rendimento de primeira passagem em QA</span><strong class="num">0.93</strong></li><li><span>Falhas operacionais (queda/limite/tempo esgotado)</span><strong class="num">257</strong></li><li><span>Falhas de qualidade (retrabalho)</span><strong class="num">4</strong></li><li><span>Decisões em nome do operador</span><strong class="num">0</strong></li></ul>
+  </section>
+  <section class="card">
+    <h2>Afirmações verificadas</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Agente</th><th class="num">verificadas</th><th class="num">contraditórias</th><th class="num">não verificáveis</th><th class="num">sem evidência</th><th class="num">não checadas</th></tr></thead>
+        <tbody><tr><td>architect-agent</td><td class="num">1</td><td class="num">39</td><td class="num">6</td><td class="num">0</td><td class="num">42</td></tr><tr><td>developer-agent</td><td class="num">14</td><td class="num">13</td><td class="num">5</td><td class="num">0</td><td class="num">27</td></tr><tr><td>manager-agent</td><td class="num">0</td><td class="num">0</td><td class="num">1</td><td class="num">0</td><td class="num">0</td></tr><tr><td>product-agent</td><td class="num">3</td><td class="num">26</td><td class="num">8</td><td class="num">0</td><td class="num">21</td></tr><tr><td>qa-agent</td><td class="num">3</td><td class="num">14</td><td class="num">10</td><td class="num">0</td><td class="num">28</td></tr><tr><td>scout-agent</td><td class="num">8</td><td class="num">0</td><td class="num">1</td><td class="num">0</td><td class="num">0</td></tr><tr><td>security-agent</td><td class="num">7</td><td class="num">12</td><td class="num">7</td><td class="num">0</td><td class="num">43</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Tokens</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Agente</th><th class="num">chamadas</th><th class="num">entrada</th>
+          <th class="num">saída</th><th class="num">leitura de cache</th><th class="num">escrita de cache</th></tr></thead>
+        <tbody><tr><td>architect-agent</td><td class="num">357</td><td class="num">1317043</td><td class="num">220434</td><td class="num">12072887</td><td class="num">981788</td></tr><tr><td>developer-agent</td><td class="num">1088</td><td class="num">3350985</td><td class="num">728538</td><td class="num">60783150</td><td class="num">1285760</td></tr><tr><td>manager-agent</td><td class="num">34</td><td class="num">197611</td><td class="num">34434</td><td class="num">822432</td><td class="num">35032</td></tr><tr><td>planner-agent</td><td class="num">39</td><td class="num">227</td><td class="num">14735</td><td class="num">1455398</td><td class="num">105351</td></tr><tr><td>product-agent</td><td class="num">569</td><td class="num">1457460</td><td class="num">267021</td><td class="num">20835483</td><td class="num">1404929</td></tr><tr><td>qa-agent</td><td class="num">457</td><td class="num">1564418</td><td class="num">203356</td><td class="num">17417352</td><td class="num">705837</td></tr><tr><td>scout-agent</td><td class="num">38</td><td class="num">169690</td><td class="num">17994</td><td class="num">1398400</td><td class="num">0</td></tr><tr><td>security-agent</td><td class="num">390</td><td class="num">1250931</td><td class="num">219897</td><td class="num">14391986</td><td class="num">755017</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Oportunidades de aprendizado</h2>
+    <h3>O que foi bem</h3><ul class="notes"><li>19 cards concluídos: 18 pelo pipeline dev-&gt;security-&gt;qa-&gt;validation-&gt;done e o card de avaliação tas_2b1dcc8c7d99 fechado pelo scout-agent após reinício do MCP (msg 397).</li><li>Relatório: 0 decisões por procuração; first-pass yield em QA de 0,94; 1 ciclo dev&lt;-&gt;QA; 2 retornos de security para dev tratados com achados rastreados.</li><li>Suíte com 598 testes coletados, 596 passed e 2 skipped na leitura do scout em 2a57e85 (msg 394).</li><li>Reversões de escopo do operador (msgs 242, 249 e 253) refletidas nos AD/AC entregues: plan_review, CLI do operador, multi-board/sessões, oportunidades de aprendizado e ciclos históricos.</li></ul><h3>O que foi mal</h3><ul class="notes"><li>AC-04 não atingido: 176 itens no escopo com 155 DONE, 10 PARTIAL e 11 TODO (mais 2 a confirmar, #97/#98); crt_8c46fc524bbe permanece aberto (msg 394).</li><li>Matriz de paridade desatualizada após as reversões (msgs 249/253): #36/#73/#133/#174/#188 ainda aparecem como &#x27;removida de propósito&#x27; e o resumo ainda diz 19 fora de escopo em vez de 14 (msg 394).</li><li>Card de avaliação travou em planned com 3 recusas de nusm_move_card por runtime MCP em código antigo; fechou só após reinício do MCP (msgs 395-397).</li><li>138 falhas operacionais (crash/limit/timeout) e 3 falhas de qualidade (retrabalho) no relatório; espera humana em gates de 6517,95 s e execução de 45966,87 s.</li><li>Pendências de escopo: export .drawio do atlas ausente (PRD pede md+html+drawio; msg 376), TRD sem AD de atlas/armazenamento v9/M-06, Codex caps TBD (#160), métricas (#51, #91-#94, #99-#104, #107, #112) e demais parciais (#65, #77, #79, #81, #82, #103, #189).</li></ul><h3>O que mudar na próxima demanda</h3><ul class="notes"><li>Decidir com o operador o destino dos itens residuais: cards de correção/follow-up ou aceite registrado; não declarar AC-04 como 0/0.</li><li>Atualizar a matriz de paridade conforme msgs 249/253 (14 fora de escopo) antes de nova avaliação do scout.</li><li>Decidir o .drawio do atlas: follow-up ou aceite explícito; reconciliar o TRD (AD atlas/v9/M-06) em nova versão, ciente de que reabre trd_review.</li><li>Reiniciar o runtime MCP/board a cada atualização de código para evitar recusas por versão antiga.</li><li>Investigar as 138 falhas operacionais e avaliar paralelização de tarefas independentes (msg 299) dentro do WIP.</li></ul>
+  </section>
+  <section class="card">
+    <h2>Metodologia e limitações</h2>
+    <ul class="notes">
+      <li>Todos os números acima são calculados por código a partir do banco do Now U See Me; nenhum modelo estima números.</li>
+      <li><code>—</code> significa sem dados, não zero.</li>
+      <li>As afirmações verificadas cobrem apenas declarações que os agentes registraram; declarações não registradas não são medidas.</li>
+      <li>Métricas de produção (deploys, incidentes) estão fora do alcance do kit: o fluxo termina em pronta para merge.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

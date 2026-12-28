@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRD</title>
+<style>
+  :root {
+    --bg: var(--background, #0f1115);
+    --fg: var(--foreground, #e6e8ee);
+    --muted: var(--muted-foreground, #8b93a7);
+    --link: var(--accent, #7c9cff);
+    --line: var(--border, #2a2f3a);
+    --panel: var(--card, #171a21);
+    --code-bg: color-mix(in srgb, var(--fg) 5%, var(--panel));
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .page { max-width: 860px; margin: 0 auto; padding: 32px 20px 56px; }
+  .prose { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 28px 32px; }
+  h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.3; overflow-wrap: anywhere; }
+  h2 { margin: 32px 0 10px; font-size: 17px; padding-bottom: 6px;
+    border-bottom: 1px solid var(--line); }
+  h3 { margin: 24px 0 8px; font-size: 14px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .6px; }
+  h4, h5, h6 { margin: 16px 0 6px; font-size: 14px; }
+  p { margin: 0 0 14px; }
+  ul, ol { margin: 0 0 14px; padding-left: 24px; }
+  li { margin-bottom: 4px; }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 13px;
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: 14px 16px; overflow-x: auto; margin: 0 0 16px; }
+  pre code { background: none; border: none; padding: 0; font-size: 13px; }
+  hr { border: none; border-top: 1px solid var(--line); margin: 24px 0; }
+  del { color: var(--muted); text-decoration: line-through; }
+  strong { font-weight: 600; }
+  .table-wrap { overflow-x: auto; margin: 0 0 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line);
+    white-space: nowrap; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase;
+    letter-spacing: .5px; font-weight: 600; }
+  tbody tr:last-child td { border-bottom: 0; }
+  @media (max-width: 640px) {
+    .page { padding: 16px 12px 36px; }
+    .prose { padding: 18px 16px; }
+    h1 { font-size: 20px; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <article class="prose">
+<h1>PRD — v1.0 implementation plan</h1>
+<h2>Demanda: dem_4c45a8fc7d3d | Versão 6 | Trilha: Standard</h2>
+<hr>
+<h2>1. Contexto e Objetivo</h2>
+<p>O Now U See Me (kit) atingiu a fase de implementação completa da v1.0. A avaliação de paridade (scout-agent, dem_93816e19b7fd, mensagem 212) identificou 51 capacidades PARTIAL e 51 TODO na matriz de paridade — 102 capacidades pendentes no total. Além disso, foram identificados dois bugs críticos estruturais (BUG-SOUL, BUG-ROUTER) e dois bugs funcionais (BUG-D, BUG-B) que impedem o funcionamento correto do kit.</p>
+<p>O objetivo desta demanda é zerar todas as pendências de paridade, corrigir os quatro bugs e implementar as capacidades adicionais aprovadas pelo operador neste ciclo, chegando a uma v1.0 completa, testada e publicável.</p>
+<hr>
+<h2>2. Decisões de Design Revertidas (autorizadas pelo operador)</h2>
+<h3>2.1 — Gate de aprovação do plano (#36)</h3>
+<p>Reincluído no escopo da v1.0 e habilitado por padrão (mensagem 242). O gate plan_review (entre planning e execution) estava removido no design anterior. O operador reverteu essa decisão: o operador aprova o plano épico/task antes de qualquer card entrar em desenvolvimento.</p>
+<h3>2.2 — CLI do operador para cards (#73)</h3>
+<p>Reincluído no escopo da v1.0 e habilitado por padrão (mensagem 242). A decisão anterior excluía operação manual do board pelo operador. O operador reverteu: os comandos <code>nusm card create/block/prioritize/move</code> são entregues nesta versão.</p>
+<h3>2.3 — Painel multi-sessão/multi-board (#174)</h3>
+<p>Reincluído no escopo da v1.0 (mensagem 249). Suporte a múltiplos operadores por instalação e múltiplos boards ativos simultaneamente, com isolamento de sessão.</p>
+<h3>2.4 — Oportunidades de aprendizado para o operador (#133)</h3>
+<p>Reincluído no escopo da v1.0 (mensagem 253). Ao fim de cada ciclo, o manager-agent identifica padrões e sugere melhorias ao operador.</p>
+<h3>2.5 — Documentação histórica dos ciclos do kit (#188)</h3>
+<p>Reincluído no escopo da v1.0 (mensagem 253). Registro persistente dos ciclos reais executados (PRD, TRD, relatório, decisões) como referência para contribuidores e para auto-auditoria do kit.</p>
+<hr>
+<h2>3. Escopo da v1.0</h2>
+<h3>3.1 — Paridade completa</h3>
+<p>Zerar todas as 51 capacidades PARTIAL e 51 TODO identificadas na avaliação de paridade (scout-agent, dem_93816e19b7fd, mensagem 212). Cobertura por área: agentes/perfis, fluxo/gates, docs/templates, board, métricas, model-calibration, skills/roteamento, install/dist, runtime/adapters, testes, painel/viz, segurança, openspec, misc.</p>
+<h3>3.2 — Bugs críticos</h3>
+<p><strong>BUG-SOUL (crítico):</strong> Os SOULs dos 9 agentes são gerados dinamicamente a partir de dicionários Python e instalados fora do repositório — não existem como arquivos <code>.md</code> versionados em <code>src/nowuseeme/profiles/souls/</code>. Isso impede auditoria, rastreamento no git e contribuição. A v1.0 cria os 9 arquivos <code>.md</code>, garante geração determinística e verifica em CI que <code>render(agent) == arquivo em disco</code>.</p>
+<p><strong>BUG-ROUTER (crítico):</strong> As 13 skills em <code>src/nowuseeme/skills/</code> (commit 4b93554) nunca chegam aos agentes porque o roteador determinístico de skills (parity #122) não existe. A v1.0 implementa <code>src/nowuseeme/skills_router.py</code> com integração ao <code>nusm_context</code>, entregando as skills corretas por papel/tipo de card.</p>
+<h3>3.3 — Bugs funcionais</h3>
+<p><strong>BUG-D:</strong> <code>nusm_restart_phase</code> não existe como comando MCP nem CLI. A v1.0 implementa essa operação (somente para manager-agent, apenas fases abertas, com entrada no journal).</p>
+<p><strong>BUG-B:</strong> Incluído na cobertura geral de paridade.</p>
+<h3>3.4 — Hook em processo persistente</h3>
+<p>O <code>hook_client</code> passa a iniciar e manter um daemon HTTP local (stdlib Python, porta 18766) como ponto de entrada único para todos os hooks da sessão. Elimina o overhead de inicialização de processo por hook (~50 ms), reduzindo a latência para ~2 ms. O daemon autentica requisições com token de sessão, mantém conexão SQLite persistente, encerra após 30 min de inatividade e é multiplataforma (Linux, macOS, Windows). Iniciado automaticamente pelo <code>hook_client</code> via <code>Popen</code> com <code>start_new_session=True</code>, gerenciado por pidfile.</p>
+<h3>3.5 — Painel multi-sessão/multi-board</h3>
+<p>A instalação passa a suportar múltiplos operadores por instalação e múltiplos boards (projetos/demandas) ativos simultaneamente. As sessões são isoladas (sem vazamento de contexto entre operadores). Um painel de navegação exibe o estado de todos os boards ativos.</p>
+<h3>3.6 — Oportunidades de aprendizado para o operador</h3>
+<p>Ao fim de cada ciclo, o manager-agent analisa o histórico e identifica padrões: o que correu bem, o que correu mal, e o que mudar na próxima demanda. Essa análise é apresentada ao operador como sugestões concretas de melhoria de processo.</p>
+<h3>3.7 — Documentação histórica dos ciclos do kit</h3>
+<p>Registro persistente dos ciclos reais executados pelo próprio kit (PRD, TRD, relatório de ciclo, decisões-chave) armazenado de forma estruturada como referência para contribuidores e para o kit se auto-auditar em demandas futuras.</p>
+<hr>
+<h2>4. Fora do Escopo — 14 itens</h2>
+<p>Eram 19 itens fora de escopo na matriz de paridade. Foram reincluídos: #36, #73, #174, #133 e #188 (5 itens), restando 14 itens explicitamente excluídos desta versão:</p>
+<ul>
+<li><strong>#37</strong> — gate de validação final (stays out; operador decidiu na mensagem 249)</li>
+<li><strong>#76</strong> — anexos grandes no SQLite (stays out; operador decidiu na mensagem 249)</li>
+<li>12 outros itens removidos propositalmente identificados na avaliação de paridade (dem_93816e19b7fd)</li>
+</ul>
+<p>Também permanecem fora desta demanda: dados pessoais de usuários finais (PII), autenticação de identidade, integração com Jira, registro privado de pacotes, mecânicas de RPG, 5 demandas de validação real identificadas na paridade, e paralelização do launcher de processos.</p>
+<hr>
+<h2>5. Critérios de Aceite</h2>
+<p><strong>AC-01 — SOULs versionados:</strong> 9 arquivos <code>.md</code> em <code>src/nowuseeme/profiles/souls/&lt;agente&gt;.md</code> presentes no repositório; CI verifica que <code>render(agente) == arquivo</code>; adapter hermes instala a partir dos arquivos, não de geração em runtime.</p>
+<p><strong>AC-02 — Roteador de skills:</strong> <code>src/nowuseeme/skills_router.py</code> implementado; <code>nusm_context</code> entrega as skills corretas por papel do assignee e tipo de card; lint passa em CI.</p>
+<p><strong>AC-03 — nusm_restart_phase:</strong> Comando MCP + CLI disponível; restrito ao manager-agent; funciona apenas em fases abertas; gera entrada no journal; teste de rollback passa.</p>
+<p><strong>AC-04 — Paridade zerada:</strong> Card de reavaliação do scout confirma 0 PARTIAL e 0 TODO na matriz de paridade.</p>
+<p><strong>AC-05 — CI verde multiplataforma:</strong> CI verde em Linux/Windows/macOS × Python 3.10/3.13; contagem de testes &gt; 255; sem regressão em relação à versão anterior.</p>
+<p><strong>AC-06 — Migração de schema segura:</strong> Cada migração de schema implementa: (a) passo reversível com rollback testado, (b) backup automático antes da migração, (c) critério de restauração verificado em CI; data-agent participa do design.</p>
+<p><strong>AC-07 — Doctor aprimorado:</strong> <code>doctor</code> detecta problemas de python/git/runtime/perms/banco orphan; <code>doctor --fix</code> corrige itens seguros automaticamente; exit codes 0/1/2/3 documentados e testados em CI.</p>
+<p><strong>AC-08 — Adapter hermes determinístico:</strong> Adapter gera configuração de agentes deterministicamente (flag <code>--check</code> disponível); não sobrescreve configuração existente sem backup prévio; smoke test MCP stdio passa.</p>
+<p><strong>AC-09 — Auto-sessão modo B:</strong> Modo B disparado por decisão do board; reserva de quota + lock de demanda; smoke test headless passa.</p>
+<p><strong>AC-10 — Atlas de projeto:</strong> 2 atlases por projeto (regras de negócio + dependências técnicas); exportação md+html+drawio; armazenados por projeto; reutilizados entre demandas.</p>
+<p><strong>AC-11 — Publicação e release:</strong> GitHub Actions com semver; gate de sanitização em CI; canais PyPI + GitHub Releases; verificação de termos proibidos antes da publicação.</p>
+<p><strong>AC-12 — Segurança de dados:</strong> Lista de ações irreversíveis documentada; redação de segredos antes de escrita no banco; triagem de secret-scan com aceite registrado.</p>
+<p><strong>AC-13 — Exportação HTML de documentos humanos:</strong> PRD, TRD, summary e relatório de ciclo exportados como HTML autocontido (sem dependências externas, sem CDN, sem fontes remotas); renderizável em qualquer browser moderno; visual adequado para leitura humana; Markdown permanece para agentes e versionamento; mesmo padrão do <code>report.py</code> estendido para os demais documentos.</p>
+<p><strong>AC-14 — Gate plan_review ativo por padrão:</strong> Gate plan_review habilitado por padrão; o operador aprova o plano antes de qualquer card entrar em desenvolvimento; <code>nusm_decide</code> obrigatório; movimentação de card recusada enquanto gate estiver pendente; fluxo documentado.</p>
+<p><strong>AC-15 — CLI do operador para cards:</strong> Comandos <code>nusm card create/block/prioritize/move</code> disponíveis para o operador; validam as regras de movimentação existentes; help text; testes de integração para os 4 subcomandos; movimentos inválidos rejeitados com mensagem clara.</p>
+<p><strong>AC-16 — Paralelismo gerenciado pelo manager:</strong> Manager-agent orquestra tasks independentes em paralelo; WIP limit configurável por demanda e global; comportamento documentado e testado.</p>
+<p><strong>AC-17 — Hook daemon persistente:</strong> <code>hook_client</code> inicia automaticamente daemon HTTP local porta 18766 (stdlib apenas, sem dependências externas) quando não está em execução (<code>Popen start_new_session=True</code>, pidfile); autenticação por token de sessão; conexão SQLite persistente durante ciclo de vida do daemon; idle timeout de 30 minutos; latência de hook ≤ 2 ms em operação normal (vs. ~50 ms sem daemon); <code>doctor</code> detecta estado do daemon e <code>doctor --fix</code> o reinicia; comportamento verificado em Linux, macOS e Windows.</p>
+<p><strong>AC-18 — Multi-sessão/multi-board:</strong> Instalação suporta múltiplos operadores por instalação e múltiplos boards (projetos/demandas) ativos simultaneamente; sessões são isoladas (sem vazamento de contexto entre operadores); painel de navegação exibe estado de todos os boards ativos; testes de isolamento entre sessões passam; documentado no TRD.</p>
+<p><strong>AC-19 — Oportunidades de aprendizado para o operador:</strong> Ao fim de cada ciclo, o manager-agent analisa o histórico do ciclo e apresenta ao operador um resumo estruturado: o que correu bem, o que correu mal e sugestões concretas de melhoria para a próxima demanda; a análise é registrada no thread da demanda e acessível no board.</p>
+<p><strong>AC-20 — Documentação histórica dos ciclos do kit:</strong> Registro persistente dos ciclos reais executados pelo próprio kit (PRD, TRD, relatório de ciclo, decisões-chave) armazenado de forma estruturada no repositório ou banco de dados do kit; acessível para consulta por contribuidores e pelo próprio kit em demandas futuras; formato legível por humanos e por agentes.</p>
+<hr>
+<h2>6. Riscos</h2>
+<div class="table-wrap"><table><thead><tr><th>Risco</th><th>Probabilidade</th><th>Impacto</th><th>Mitigação</th></tr></thead><tbody>
+<tr><td>Migração de schema em produção quebra dados</td><td>Média</td><td>Alto</td><td>AC-06: backup automático + rollback testado</td></tr>
+<tr><td>Skills_router introduz incompatibilidade de papel/card</td><td>Alta</td><td>Alto</td><td>TRD obrigatório + testes de integração por papel</td></tr>
+<tr><td>Drift de SOUL (arquivo .md diverge de runtime)</td><td>Alta</td><td>Médio</td><td>CI verifica render==arquivo a cada commit</td></tr>
+<tr><td>Regressão nos 255+ testes existentes</td><td>Média</td><td>Médio</td><td>CI multiplataforma bloqueia merge</td></tr>
+<tr><td>Hook daemon instável (crash, porta ocupada)</td><td>Média</td><td>Médio</td><td>pidfile + auto-restart + testes de lifecycle cross-platform</td></tr>
+<tr><td>Isolamento de sessão incompleto no multi-board</td><td>Média</td><td>Alto</td><td>Testes de isolamento + revisão de segurança (security-agent)</td></tr>
+</tbody></table></div>
+<hr>
+<h2>7. Dependências Externas</h2>
+<ul>
+<li>architect-agent: TRD obrigatório para hook daemon (AC-17), multi-board (AC-18) e skills_router (AC-02)</li>
+<li>security-agent: revisão do token de sessão do daemon e isolamento de sessão multi-board</li>
+<li>scout-agent: reavaliação de paridade após implementação (AC-04)</li>
+</ul>
+<hr>
+<p><em>PRD versão 6 — dem_4c45a8fc7d3d — 20 critérios de aceite (AC-01 a AC-20) — 14 itens fora de escopo</em></p>
+  </article>
+</main>
+</body>
+</html>
