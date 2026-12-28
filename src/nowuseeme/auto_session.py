@@ -13,7 +13,8 @@ handler that triggered the decision.
 from __future__ import annotations
 
 import threading
-import time
+from secrets import token_urlsafe as _new_secret
+from concurrent.futures import Future
 from typing import TYPE_CHECKING
 
 from .store import Store, new_id, now
@@ -96,17 +97,16 @@ def reserve(
     Returns the auto-session token (a new unique ID).
     Raises :class:`DemandLocked` or :class:`QuotaExceeded` on conflict.
     """
-    conn = store.conn
-    if _demand_locked(conn, demand_id):
-        raise DemandLocked(demand_id)
-    if _count_active(conn) >= max_concurrent:
-        raise QuotaExceeded(max_concurrent)
     sid = new_id("asn")
     with store.write() as c:
+        if _demand_locked(c, demand_id):
+            raise DemandLocked(demand_id)
+        if _count_active(c) >= max_concurrent:
+            raise QuotaExceeded(max_concurrent)
         c.execute(
             "INSERT INTO auto_sessions(id, demand_id, agent, token, status, triggered_by_gate, created_at) "
             "VALUES (?,?,?,?,?,?,?)",
-            (sid, demand_id, agent, sid, "reserved", triggered_by_gate, now()),
+            (sid, demand_id, agent, "", "reserved", triggered_by_gate, now()),
         )
     return sid
 
@@ -121,31 +121,16 @@ def release(store: Store, token: str, success: bool = True) -> None:
         )
 
 
-def _run_in_thread(
-    store_path,
-    token: str,
-    demand_id: str,
-    agent: str,
-    task: str,
-    runner,
-) -> None:
-    """Background thread: set status=running, call runner, mark done/failed."""
-    # Open a fresh store connection in this thread.
-    store = Store(store_path)
-    try:
-        with store.write() as c:
-            c.execute(
-                "UPDATE auto_sessions SET status='running' WHERE id=?", (token,)
-            )
-        ok = runner(demand_id, agent, task)
-        release(store, token, success=bool(ok))
-    except Exception:  # noqa: BLE001 — best-effort; never crash the board
-        try:
-            release(store, token, success=False)
-        except Exception:  # noqa: BLE001
-            pass
-    finally:
-        store.close()
+def _default_runner():
+    """Bind the Hermes runner to this session's connection and private credential."""
+    from . import flow
+    from .adapters import hermes
+    from .service import Service
+
+    def _runner(db, session_id, demand_id, agent, task):
+        return hermes.run_agent(Service(db, flow.load()), demand_id, agent, task,
+                                auto_session_id=session_id, session_secret=_new_secret())["ok"]
+    return _runner
 
 
 def dispatch(
@@ -156,49 +141,48 @@ def dispatch(
     task: str,
     runner=None,
 ) -> bool:
-    """Dispatch a headless agent session in a background thread.
+    """Start a committed reservation only; release it if the worker cannot be initialized."""
+    started = Future()
+    default_runner = None if runner is not None else _default_runner()
 
-    ``runner`` is a callable ``(demand_id, agent, task) -> bool``.
-    When *None* the Hermes adapter's ``run_agent`` is used as a default.
-    Returns True if the thread was started (the session may still fail later).
-    """
-    if runner is None:
-        runner = _default_runner()
-    if runner is None:
-        # No adapter available; mark as failed immediately.
-        release(store, token, success=False)
-        return False
-    t = threading.Thread(
-        target=_run_in_thread,
-        args=(store.path, token, demand_id, agent, task, runner),
-        daemon=True,
-    )
-    t.start()
-    return True
-
-
-def _default_runner():
-    """Return a runner backed by the Hermes adapter, or None if unavailable."""
-    try:
-        from .adapters import hermes as _hermes
-        from . import app as _app
-
-        def _runner(demand_id: str, agent: str, task: str) -> bool:
-            svc = _app.open_service()
+    def work():
+        try:
+            # Fresh connection: the board connection must not cross worker threads.
+            db = Store(store.path)
             try:
-                result = _hermes.run_agent(svc, demand_id, agent, task)
-                return result.get("ok", False)
+                with db.write() as c:
+                    claimed = c.execute(
+                        "UPDATE auto_sessions SET status='running' WHERE id=? AND demand_id=? "
+                        "AND agent=? AND status='reserved'", (token, demand_id, agent)).rowcount
+                started.set_result(bool(claimed))
+                if claimed:
+                    ok = False
+                    try:
+                        if runner is not None:
+                            ok = runner(demand_id, agent, task)
+                        elif default_runner is not None:
+                            ok = default_runner(db, token, demand_id, agent, task)
+                    finally:
+                        release(db, token, success=bool(ok))
             finally:
-                svc.store.close()
+                db.close()
+        except Exception:  # noqa: BLE001 — never crash the board
+            if not started.done():
+                started.set_exception(RuntimeError("auto-session worker failed to initialize"))
 
-        return _runner
+    try:
+        if runner is None and default_runner is None:
+            raise RuntimeError("no runner available")
+        threading.Thread(target=work, daemon=True).start()
+        return started.result()
     except Exception:  # noqa: BLE001
-        return None
+        with store.write() as c:
+            c.execute(
+                "UPDATE auto_sessions SET status='failed', finished_at=? WHERE id=? "
+                "AND demand_id=? AND agent=? AND status='reserved'",
+                (now(), token, demand_id, agent))
+        return False
 
-
-# ---------------------------------------------------------------------------
-# High-level entry point called by board.decide()
-# ---------------------------------------------------------------------------
 
 def auto_dispatch_after_decision(
     store: Store,
@@ -208,29 +192,13 @@ def auto_dispatch_after_decision(
     max_concurrent: int = DEFAULT_MAX_CONCURRENT,
     runner=None,
 ) -> str | None:
-    """Trigger mode-B auto-session if verdict is 'approved' and an agent mapping exists.
-
-    Returns the auto-session token, or None if no dispatch was made.
-    Errors are suppressed (best-effort): the board decision is never rolled back
-    because auto-session failed.
-    """
-    if verdict not in ("approved", "approved_with_condition"):
-        return None
+    """Dispatch an approved gate only after reservation commits; never fail the decision."""
     agent = GATE_NEXT_AGENT.get(gate)
-    if not agent:
+    if not agent or verdict not in ("approved", "approved_with_condition"):
         return None
-    task = GATE_NEXT_TASK.get(gate, f"The {gate} gate was approved. Continue the flow.")
     try:
         token = reserve(store, demand_id, agent, triggered_by_gate=gate,
                         max_concurrent=max_concurrent)
     except AutoSessionError:
         return None
-    try:
-        dispatch(store, token, demand_id, agent, task, runner=runner)
-    except Exception:  # noqa: BLE001
-        try:
-            release(store, token, success=False)
-        except Exception:  # noqa: BLE001
-            pass
-        return None
-    return token
+    return token if dispatch(store, token, demand_id, agent, GATE_NEXT_TASK[gate], runner) else None

@@ -276,8 +276,12 @@ def build_prompt(svc, demand_id: str, agent: str, task: str, card_id: str | None
     return head + context.render(packet)
 
 
+HEADLESS_COMMAND = ("hermes",)
+
+
 def run_agent(svc, demand_id: str, agent: str, task: str, card_id: str | None = None, cwd: str | None = None,
-              runner=subprocess.run, timeout: int = 1800, consult: bool = False, window: bool = False) -> dict:
+              runner=subprocess.run, timeout: int = 1800, consult: bool = False, window: bool = False,
+              *, auto_session_id=None, session_secret=None) -> dict:
     if agent not in profiles.AGENTS:
         raise ValueError(f"unknown agent {agent}")
     svc.check_turn(demand_id, agent, card_id, consult=consult)  # raises Refused (exit 3) before any session starts
@@ -295,13 +299,20 @@ def run_agent(svc, demand_id: str, agent: str, task: str, card_id: str | None = 
     env = dict(os.environ, NUSM_AGENT=agent, NUSM_DEMAND=demand_id)
     attempts = []
     try:
+        if auto_session_id is not None:
+            env["NUSM_AUTO_SESSION_ID"] = auto_session_id
         for provider in PROVIDERS:
-            cmd = ["hermes", "-p", profiles.profile_name(agent), "chat", "-Q", "--query-file", qfile,
+            cmd = [*HEADLESS_COMMAND, "-p", profiles.profile_name(agent), "chat", "-Q", "--query-file", qfile,
                    "--provider", provider, "--source", "cli", "--accept-hooks", "--ignore-rules",
                    "-t", TOOLSETS[agent], "--max-turns", "80"]
             model = model_for(agent, provider)
             if model:
                 cmd += ["-m", model]
+            if session_secret is not None:
+                # Private pipe to this child only: never argv, shared environment or persisted data.
+                r = runner(cmd, input=session_secret, text=True, env=env, cwd=cwd, timeout=timeout,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **_window_flags(window))
+                return {'ok': r.returncode == 0}
             r = runner(cmd, capture_output=True, text=True, env=env, cwd=cwd, timeout=timeout,
                        encoding="utf-8", errors="replace", **_window_flags(window))
             out = (r.stdout or "") + (r.stderr or "")
