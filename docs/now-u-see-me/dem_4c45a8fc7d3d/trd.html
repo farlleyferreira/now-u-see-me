@@ -57,21 +57,19 @@
 <body>
 <main class="page">
   <article class="prose">
-<h1>TRD — Plano de Implementação v1.0 (versão 2)</h1>
-<p><strong>Demanda:</strong> dem_4c45a8fc7d3d   <strong>Versão do TRD:</strong> 2   <strong>SHA de referência:</strong> 5c88d34816beebfeac4eff1ad1e6fc7930a9af7c   <strong>Data:</strong> 2026-12-28   <strong>Trilha:</strong> standard   <strong>Autor:</strong> architect-agent  </p>
+<h1>TRD — Plano de Implementação v1.0 (versão 3)</h1>
+<p><strong>Demanda:</strong> dem_4c45a8fc7d3d   <strong>Versão do TRD:</strong> 3   <strong>SHA de referência:</strong> b97433467231d18afaab03b657443a38e36bb7e0   <strong>Data:</strong> 2026-12-28   <strong>Trilha:</strong> standard   <strong>Autor:</strong> architect-agent  </p>
 <hr>
 <h2>1. Objetivo</h2>
-<p>Este documento reconcilia o TRD v1 com a implementação real no branch <code>nusm/dem_4c45a8fc7d3d</code> ao SHA 5c88d34. As principais divergências corrigidas são:</p>
+<p>Este documento reconcilia o TRD v2 com o código no HEAD do branch <code>nusm/dem_4c45a8fc7d3d</code> (SHA b97433467231d18afaab03b657443a38e36bb7e0). Correções desta versão (v3):</p>
 <ul>
-<li><strong>AD-04 / M-01</strong>: tabela <code>board_sessions</code> criada via <code>CREATE TABLE</code> em <code>_UPGRADES[7]</code> (não <code>ALTER TABLE</code> como descrito na v1); endpoint <code>/api/sessions</code> retorna <code>session_id, operator_id, port, pid, started_at</code>.</li>
-<li><strong>AD-14</strong>: reserva atômica via <code>store.write()</code> (que executa <code>BEGIN IMMEDIATE</code>), claim exato do worker (<code>UPDATE WHERE id=? AND demand_id=? AND agent=? AND status=&#x27;reserved&#x27;</code>), <code>release()</code> em bloco <code>finally</code>.</li>
-<li><strong>AD-15</strong>: <code>parse_learning()</code> em <code>report.py</code> valida o JSON do evidence de kind <code>learning_opportunities</code>; exclusivo ao <code>manager-agent</code>.</li>
-<li><strong>AD-16</strong>: <code>is_kit_cycle</code> está em <code>_UPGRADES[10]</code> (junto com <code>cycle_snapshots</code>); versionamento via <code>meta.schema_version</code> (não <code>PRAGMA user_version</code>); backup pré-migração grava sidecar <code>.sha256</code>.</li>
-<li><strong>AD-17 (novo)</strong>: atlas AC-10 armazena em <code>_UPGRADES[9]</code>; exportação md + html + <code>.drawio</code> via <code>render_atlas_drawio()</code>.</li>
-<li><strong>AD-18 (novo)</strong>: endurecimento AC-12; schema v11 com <code>threat_models</code> e <code>security_findings</code>.</li>
-<li><strong>AD-19 (novo)</strong>: FINDING-M17; aceite de achados críticos/altos exige <code>actor=operator</code>.</li>
-<li><strong>AD-20 a AD-24 (planejados)</strong>: ADs para os cards ainda não implementados (CARD-METRICS-A, CARD-NOTIFY, CARD-FLOW-OPS, CARD-HEALTH-DOCS, CARD-README-CODEX).</li>
+<li><strong>Schema até v13 / componentes</strong>: a tabela de migrações agora inclui v12 (<code>notifications</code>, AD-21 / CARD-NOTIFY) e v13 (<code>dispatcher_items</code> + <code>card_audits</code>, AD-22 / CARD-FLOW-OPS); <code>notify.py</code> e <code>dispatcher.py</code> entram na seção de componentes (seção 5).</li>
+<li><strong>AD-14 (token)</strong>: o <code>session_secret</code> é entregue ao processo filho por <strong>stdin</strong> em <code>adapters/hermes.py</code> (<code>run_agent()</code> chama <code>runner(cmd, input=session_secret, text=True, ...)</code>), nunca por argv, ambiente ou banco. A nota incorreta &quot;divergência corrigida v1 → v2&quot; foi removida.</li>
+<li><strong>AD-20 (métricas)</strong>: implementada sem alteração de schema; faixas de expectativa, denylist e metas de estimativa ficam na tabela <code>meta</code> existente; o project root é redigido como rótulo sha256.</li>
+<li><strong>AD-20 a AD-24</strong>: marcadas como implementadas com os commits de cada card (METRICS-A 1368d66 + 6f71103, NOTIFY fb69651, FLOW-OPS 0fa3767, HEALTH-DOCS 4970f20, README-CODEX 277e3f9).</li>
+<li><strong>Referências</strong>: todas as referências por número de linha (<code>arquivo.py:NNN</code>) foram substituídas por arquivo + nome de função/símbolo, para o documento não divergir do código.</li>
 </ul>
+<p>As reconciliações da v2 permanecem válidas (AD-04/M-01, AD-14 reserva atômica, AD-15 <code>parse_learning</code>, AD-16 <code>meta.schema_version</code> + sidecar <code>.sha256</code>, atlas com <code>.drawio</code>, endurecimento AC-12, FINDING-M17).</p>
 <hr>
 <h2>2. Decisões de Arquitetura</h2>
 <h3>AD-01 — SOULs como arquivos .md no repositório</h3>
@@ -107,24 +105,24 @@
 <p><strong>Problema:</strong> Uma única instância do board sem isolamento impedia múltiplos operadores e múltiplos boards simultâneos.</p>
 <p><strong>Decisão:</strong></p>
 <ul>
-<li><strong>Migração M-01</strong> (<code>_UPGRADES[7]</code>): <code>CREATE TABLE board_sessions(session_id TEXT PRIMARY KEY, operator_id TEXT NOT NULL DEFAULT &#x27;default&#x27;, port INTEGER UNIQUE NOT NULL, token TEXT NOT NULL, pid INTEGER NOT NULL, started_at REAL NOT NULL)</code></li>
-<li><code>board.py</code>: filtro <code>session_id</code> em todas as consultas; <code>GET /api/sessions</code> retorna <code>session_id, operator_id, port, pid, started_at</code> (board.py:468-472)</li>
-<li><code>operator_id</code> lido de <code>NUSM_OPERATOR</code> env (padrão: <code>&#x27;default&#x27;</code>)</li>
+<li><strong>Migração M-01</strong> (<code>_UPGRADES[7]</code> em <code>store.py</code>): <code>CREATE TABLE board_sessions(session_id TEXT PRIMARY KEY, operator_id TEXT NOT NULL DEFAULT &#x27;default&#x27;, port INTEGER UNIQUE NOT NULL, token TEXT NOT NULL, pid INTEGER NOT NULL, started_at REAL NOT NULL)</code></li>
+<li><code>board.py</code>: filtro <code>session_id</code> em todas as consultas; rota <code>GET /api/sessions</code> (<code>_Handler.do_GET</code> em <code>board.py</code>) retorna <code>session_id, operator_id, port, pid, started_at</code></li>
+<li><code>operator_id</code> lido de <code>NUSM_OPERATOR</code> env (<code>get_operator_id()</code> em <code>board.py</code>; padrão: <code>&#x27;default&#x27;</code>)</li>
 <li>Teste de isolamento: <code>tests/test_board_isolation.py</code></li>
 </ul>
-<p><strong>Divergência corrigida (v1 → v2):</strong> A v1 descrevia <code>ALTER TABLE board_sessions ADD operator_id</code> e <code>port INTEGER UNIQUE</code>; a implementação real é uma <code>CREATE TABLE</code> completa em <code>_UPGRADES[7]</code> (store.py:30-38).</p>
+<p><strong>Divergência corrigida (v1 → v2):</strong> A v1 descrevia <code>ALTER TABLE board_sessions ADD operator_id</code> e <code>port INTEGER UNIQUE</code>; a implementação real é uma <code>CREATE TABLE</code> completa em <code>_UPGRADES[7]</code> (<code>store.py</code>).</p>
 <p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/board.py</code>, <code>src/nowuseeme/store.py</code> (_UPGRADES[7])</p>
 <p><strong>Rastreabilidade:</strong> AC-18</p>
 <hr>
 <h3>AD-05 — Exportação HTML para documentos</h3>
 <p><strong>Problema:</strong> Documentos (PRD, TRD, resumo, relatório) existiam apenas como Markdown; nenhuma visualização HTML autocontida disponível.</p>
-<p><strong>Decisão:</strong> <code>docs_export.py</code>: <code>render_doc_html(kind, content) -&gt; str</code>; CSS inline, sem CDN, sem dependências externas; <code>export()</code> gera <code>prd.html</code>, <code>trd.html</code>, <code>summary.html</code> ao lado dos <code>.md</code>; mesmo padrão de <code>report.py:render_html()</code>.</p>
+<p><strong>Decisão:</strong> <code>docs_export.py</code>: <code>render_doc_html(kind, content) -&gt; str</code>; CSS inline, sem CDN, sem dependências externas; <code>export()</code> gera <code>prd.html</code>, <code>trd.html</code>, <code>summary.html</code> ao lado dos <code>.md</code>; mesmo padrão de <code>render_html()</code> em <code>report.py</code>.</p>
 <p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/docs_export.py</code></p>
 <p><strong>Rastreabilidade:</strong> AC-13</p>
 <hr>
 <h3>AD-06 — Gate <code>plan_review</code> ativo por padrão</h3>
 <p><strong>Problema:</strong> Reversão de design #36 (msg 242 do operador) reinclui o gate <code>plan_review</code> entre planejamento e execução.</p>
-<p><strong>Decisão:</strong> <code>flows/default.json</code>: adiciona <code>&quot;plan_review&quot;</code> ao array de gates; <code>service.move_card()</code>: recusa moves para <code>dev</code> enquanto o gate estiver pendente (<code>GATE_PENDING</code>); <code>nusm_decide(gate=&quot;plan_review&quot;)</code> obrigatório.</p>
+<p><strong>Decisão:</strong> <code>flows/default.json</code>: adiciona <code>&quot;plan_review&quot;</code> ao array de gates; <code>Service.move_card()</code> em <code>service.py</code> recusa moves para <code>dev</code> enquanto o gate estiver pendente (<code>gate_pending</code>); <code>nusm_decide(gate=&quot;plan_review&quot;)</code> obrigatório.</p>
 <p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/flows/default.json</code>, <code>src/nowuseeme/service.py</code></p>
 <p><strong>Rastreabilidade:</strong> AC-14</p>
 <hr>
@@ -138,10 +136,10 @@
 <p><strong>Problema:</strong> Sem limite de trabalho em progresso, o manager podia despachar tarefas sem controle de concorrência.</p>
 <p><strong>Decisão:</strong></p>
 <ul>
-<li><strong>Migração M-02</strong> (<code>_UPGRADES[5]</code>): <code>ALTER TABLE demands ADD COLUMN wip_limit INTEGER NOT NULL DEFAULT 3</code></li>
-<li><strong>Migração M-03</strong> (<code>_UPGRADES[6]</code>): <code>CREATE TABLE card_deps(card_id, depends_on, PRIMARY KEY(card_id, depends_on))</code></li>
+<li><strong>Migração M-02</strong> (<code>_UPGRADES[5]</code> em <code>store.py</code>): <code>ALTER TABLE demands ADD COLUMN wip_limit INTEGER NOT NULL DEFAULT 3</code></li>
+<li><strong>Migração M-03</strong> (<code>_UPGRADES[6]</code> em <code>store.py</code>): <code>CREATE TABLE card_deps(card_id, depends_on, PRIMARY KEY(card_id, depends_on))</code></li>
 <li>Global: <code>{NUSM_HOME}/config.json</code> com <code>{&quot;global_wip_limit&quot;: 10}</code></li>
-<li><code>service.move_card(to_column=&quot;dev&quot;)</code>: conta cards em dev ≥ wip_limit → <code>Refused(WIP_LIMIT_REACHED)</code></li>
+<li><code>Service.move_card(to_column=&quot;dev&quot;)</code> em <code>service.py</code>: conta cards em dev ≥ wip_limit → <code>Refused(wip_limit_reached)</code></li>
 <li><code>nusm_context</code> retorna cards planejados sem dependências não satisfeitas</li>
 </ul>
 <p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/store.py</code></p>
@@ -152,7 +150,7 @@
 <p><strong>Decisão:</strong></p>
 <ul>
 <li><code>adapters/claude_code.py</code>: <code>install=AGENTS.md</code>; capacidades: <code>{isolated_windows: degraded, event_hooks: degraded, headless: degraded, quota_reading: absent, model_per_role: absent}</code></li>
-<li><code>adapters/codex.py</code>: capacidades avaliadas pelo scout (card CARD-README-CODEX em andamento)</li>
+<li><code>adapters/codex.py</code>: capacidades definidas em <code>CAPABILITIES</code> (ver AD-24)</li>
 <li>Interface: <code>install()</code>, <code>uninstall()</code>, <code>generate_agents(check=False)</code>, <code>open_headless_session()</code></li>
 <li><code>tests/test_adapters_sim.py</code>: mock de subprocess, verificação de arquivos gerados</li>
 </ul>
@@ -186,7 +184,7 @@
 <p><strong>Rastreabilidade:</strong> AC-02 (suporte)</p>
 <hr>
 <h3>AD-13 — <code>nusm_restart_phase</code></h3>
-<p><strong>Decisão:</strong> Apenas <code>manager-agent</code>; apenas fases abertas; entrada no journal <code>{type: restart_phase, from, actor, ts}</code>; MCP tool + comando CLI + testes de rollback.</p>
+<p><strong>Decisão:</strong> Apenas <code>manager-agent</code>; apenas fases abertas; entrada no journal <code>{type: restart_phase, from, actor, ts}</code>; MCP tool + comando CLI + testes de rollback (<code>Service.restart_phase()</code> em <code>service.py</code>).</p>
 <p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/mcp_server.py</code>, <code>src/nowuseeme/cli.py</code></p>
 <p><strong>Rastreabilidade:</strong> BUG-D</p>
 <hr>
@@ -195,24 +193,24 @@
 <p><strong>Decisão:</strong></p>
 <ul>
 <li>Arquivo: <code>src/nowuseeme/auto_session.py</code></li>
-<li><strong>Reserva atômica</strong>: <code>reserve()</code> usa <code>store.write()</code> que executa <code>BEGIN IMMEDIATE</code> (store.py:168); verifica demanda bloqueada e quota global dentro da mesma transação antes de inserir em <code>auto_sessions</code>.</li>
-<li><strong>Claim exato do worker</strong>: <code>dispatch()</code> abre nova conexão independente no thread worker e executa <code>UPDATE auto_sessions SET status=&#x27;running&#x27; WHERE id=? AND demand_id=? AND agent=? AND status=&#x27;reserved&#x27;</code> (auto_session.py:154-156); se <code>rowcount=0</code>, não executa o agente.</li>
-<li><strong>Release em finally</strong>: <code>release(db, token)</code> chamado em bloco <code>finally</code> do worker (auto_session.py:165-166), garantindo status <code>done</code> ou <code>failed</code> mesmo em exceção.</li>
-<li><strong>Token/segredo</strong>: <code>session_secret</code> gerado via <code>secrets.token_urlsafe()</code> e passado ao <code>hermes.run_agent()</code> como credencial privada da sessão (auto_session.py:132); a coluna <code>token</code> em <code>auto_sessions</code> armazena string vazia (a credencial não persiste no banco).</li>
+<li><strong>Reserva atômica</strong>: <code>reserve()</code> usa <code>store.write()</code>, que executa <code>BEGIN IMMEDIATE</code> (<code>Store.write()</code> em <code>store.py</code>); verifica demanda bloqueada e quota global dentro da mesma transação antes de inserir em <code>auto_sessions</code>. A coluna <code>token</code> recebe string vazia.</li>
+<li><strong>Claim exato do worker</strong>: <code>dispatch()</code> abre nova conexão independente no thread worker e executa <code>UPDATE auto_sessions SET status=&#x27;running&#x27; WHERE id=? AND demand_id=? AND agent=? AND status=&#x27;reserved&#x27;</code>; se <code>rowcount=0</code>, não executa o agente.</li>
+<li><strong>Release em finally</strong>: <code>release(db, token)</code> chamado em bloco <code>finally</code> do worker (<code>dispatch()</code> em <code>auto_session.py</code>), garantindo status <code>done</code> ou <code>failed</code> mesmo em exceção.</li>
+<li><strong>Token/segredo por stdin</strong>: <code>_default_runner()</code> em <code>auto_session.py</code> gera <code>session_secret</code> via <code>secrets.token_urlsafe()</code> e o passa a <code>hermes.run_agent(..., auto_session_id=session_id, session_secret=*** Em </code>adapters/hermes.py<code>, </code>run_agent()<code> entrega o segredo ao processo filho por **stdin** (</code>runner(cmd, input=session_secret, text=True, ...)<code>, pipe privado apenas para esse filho); o segredo nunca entra em </code>argv<code> (</code>cmd<code>), nunca entra no ambiente compartilhado (</code>env<code> carrega apenas </code>NUSM_AGENT<code>, </code>NUSM_DEMAND<code> e </code>NUSM_AUTO_SESSION_ID<code>) e nunca é persistido no banco (</code>auto_sessions.token` fica vazio).</li>
 <li>Quota global padrão: 3 sessões concorrentes (<code>DEFAULT_MAX_CONCURRENT</code>)</li>
-<li><strong>Migração M-06</strong> (<code>_UPGRADES[8]</code>): <code>CREATE TABLE auto_sessions(id, demand_id, agent, token, status CHECK(&#x27;reserved&#x27;,&#x27;running&#x27;,&#x27;done&#x27;,&#x27;failed&#x27;), triggered_by_gate, created_at, finished_at)</code></li>
+<li><strong>Migração M-06</strong> (<code>_UPGRADES[8]</code> em <code>store.py</code>): <code>CREATE TABLE auto_sessions(id, demand_id, agent, token, status CHECK(&#x27;reserved&#x27;,&#x27;running&#x27;,&#x27;done&#x27;,&#x27;failed&#x27;), triggered_by_gate, created_at, finished_at)</code></li>
 </ul>
-<p><strong>Divergência corrigida (v1 → v2):</strong> A v1 descrevia token via stdin; a implementação passa <code>session_secret</code> como argumento para <code>hermes.run_agent()</code>, que gerencia o isolamento internamente.</p>
-<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/auto_session.py</code>, <code>src/nowuseeme/store.py</code> (_UPGRADES[8]), <code>src/nowuseeme/board.py</code></p>
+<p><strong>Correção v3:</strong> a v2 afirmava incorretamente que o <code>session_secret</code> não passava por stdin; o código no HEAD o entrega por stdin, como descrito acima.</p>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/auto_session.py</code>, <code>src/nowuseeme/adapters/hermes.py</code>, <code>src/nowuseeme/store.py</code> (_UPGRADES[8]), <code>src/nowuseeme/board.py</code></p>
 <p><strong>Rastreabilidade:</strong> AC-09</p>
 <hr>
 <h3>AD-15 — Oportunidades de aprendizado por ciclo</h3>
 <p><strong>Problema:</strong> Sem mecanismo formal de captura de lições aprendidas ao final de cada ciclo.</p>
 <p><strong>Decisão:</strong></p>
 <ul>
-<li>Evidence kind <code>learning_opportunities</code>; exclusivo ao <code>manager-agent</code> (<code>EVIDENCE_ROLES[&#x27;learning_opportunities&#x27;] = {&#x27;manager-agent&#x27;}</code> em service.py:42).</li>
-<li>**<code>parse_learning(text)</code>** (report.py:22-33): valida JSON <code>{went_well: list[str], went_badly: list[str], recommendations: list[str]}</code>; listas não vazias de strings não vazias; rejeita com <code>Refused(invalid)</code> se inválido.</li>
-<li>Renderizado no relatório: seção Markdown <code>## Learning opportunities</code> com 3 subseções ou <code>—</code> se ausente (report.py:153-159); HTML <code>Oportunidades de aprendizado</code> em pt-BR (report.py:226-231); exportado em <code>docs_export.py</code>.</li>
+<li>Evidence kind <code>learning_opportunities</code>; exclusivo ao <code>manager-agent</code> (<code>EVIDENCE_ROLES[&#x27;learning_opportunities&#x27;]</code> em <code>service.py</code>).</li>
+<li>**<code>parse_learning(text)</code>** (<code>report.py</code>): valida JSON <code>{went_well: list[str], went_badly: list[str], recommendations: list[str]}</code>; listas não vazias de strings não vazias; rejeita com <code>Refused(invalid)</code> se inválido.</li>
+<li>Renderizado no relatório: seção Markdown <code>## Learning opportunities</code> em <code>render_markdown()</code> com 3 subseções ou <code>—</code> se ausente; bloco HTML <code>Oportunidades de aprendizado</code> em <code>render_html()</code> (pt-BR); exportado em <code>docs_export.py</code>.</li>
 <li>Guia para o manager-agent: <code>souls/manager-agent.md</code>, <code>skills/manager/SKILL.md</code>, <code>context.py</code> (next-step em ready_for_merge).</li>
 </ul>
 <p><strong>Divergência corrigida (v1 → v2):</strong> A v1 não definia a interface de validação; a implementação real usa <code>parse_learning()</code> sobre o campo <code>data</code> do evidence (armazenado como JSON comprimido com zlib).</p>
@@ -222,16 +220,16 @@
 <h3>AD-16 — Ciclos históricos, <code>is_kit_cycle</code> e sidecar <code>.sha256</code></h3>
 <p><strong>Problema:</strong> Sem histórico de ciclos reais executados nem mecanismo para distinguir ciclos do próprio kit dos ciclos de projetos externos.</p>
 <p><strong>Decisão:</strong></p>
-<p>**Migração M-04 / M-05 (ambas em <code>_UPGRADES[10]</code>):**</p>
+<p>**Migração M-04 / M-05 (ambas em <code>_UPGRADES[10]</code> em <code>store.py</code>):**</p>
 <ul>
-<li>M-05: <code>ALTER TABLE demands ADD COLUMN is_kit_cycle INTEGER NOT NULL DEFAULT 0</code>; <code>is_kit_root()</code> detecta o repositório do kit por <code>src/nowuseeme/schema.sql</code> (store.py:125-133); <code>open_demand</code> marca automaticamente (service.py:147); backfill em migrate() (store.py:215-219).</li>
+<li>M-05: <code>ALTER TABLE demands ADD COLUMN is_kit_cycle INTEGER NOT NULL DEFAULT 0</code>; <code>is_kit_root()</code> em <code>store.py</code> detecta o repositório do kit por <code>src/nowuseeme/schema.sql</code>; <code>Service.open_demand()</code> em <code>service.py</code> marca automaticamente; backfill em <code>Store.migrate()</code> (<code>store.py</code>).</li>
 <li>M-04: <code>CREATE TABLE cycle_snapshots(id, demand_id, created_at, prd_md, trd_md, report_html, decisions_json)</code> + índice.</li>
-<li>Snapshot gerado em <code>ready_for_merge</code> na mesma transação (service.py:376-385).</li>
-<li>Histórico exportado: <code>docs_export.export_history()</code> grava <code>docs/now-u-see-me/history/&lt;demand_id&gt;/</code> (prd.md, trd.md, report.html, decisions.json); CLI <code>export-history</code>.</li>
-<li><code>report.kit_history()</code> filtra <code>is_kit_cycle=1</code> com LEFT JOIN <code>cycle_snapshots</code>.</li>
+<li>Snapshot gerado em <code>ready_for_merge</code> na mesma transação via <code>_snapshot_row()</code> em <code>Service.advance_phase()</code> (<code>service.py</code>).</li>
+<li>Histórico exportado: <code>export_history()</code> em <code>docs_export.py</code> grava <code>docs/now-u-see-me/history/&lt;demand_id&gt;/</code> (prd.md, trd.md, report.html, decisions.json); CLI <code>export-history</code>.</li>
+<li><code>kit_history()</code> em <code>report.py</code> filtra <code>is_kit_cycle=1</code> com LEFT JOIN <code>cycle_snapshots</code>.</li>
 </ul>
-<p><strong>Versionamento do schema:</strong> <code>meta.schema_version</code> via <code>SELECT value FROM meta WHERE key=&#x27;schema_version&#x27;</code> (store.py:177-182). <strong>Não</strong> usa <code>PRAGMA user_version</code>.</p>
-<p>**Sidecar <code>.sha256</code>:** após cada backup pré-migração, grava <code>&lt;backup&gt;.db.sha256</code> com SHA-256 do arquivo de backup (store.py:88-94, 199); <code>backup.restore()</code> exige o sidecar e verifica integridade antes de restaurar (backup.py:94-98).</p>
+<p><strong>Versionamento do schema:</strong> <code>Store.schema_version()</code> em <code>store.py</code> lê <code>SELECT value FROM meta WHERE key=&#x27;schema_version&#x27;</code>. <strong>Não</strong> usa <code>PRAGMA user_version</code>.</p>
+<p>**Sidecar <code>.sha256</code>:** <code>Store.migrate()</code> em <code>store.py</code> grava, após cada backup pré-migração, <code>&lt;backup&gt;.db.sha256</code> com o SHA-256 do arquivo (calculado por <code>_sha_file()</code>); <code>restore()</code> em <code>backup.py</code> exige o sidecar e verifica integridade antes de restaurar.</p>
 <p><strong>Divergências corrigidas (v1 → v2):</strong></p>
 <ol>
 <li><code>is_kit_cycle</code> está em <code>_UPGRADES[10]</code> junto com <code>cycle_snapshots</code>, não em <code>_UPGRADES[2]</code> ou M-02 separado.</li>
@@ -244,41 +242,41 @@
 <h3>AD-17 — Atlas por projeto (AC-10): armazenamento, exportação md + html + .drawio</h3>
 <p><strong>Problema:</strong> Nenhum mecanismo para registrar e reutilizar regras de negócio e dependências técnicas entre demandas de um mesmo projeto.</p>
 <p><strong>Decisão:</strong></p>
-<p>**Migração M-07 (<code>_UPGRADES[9]</code>):**</p>
+<p>**Migração M-07 (<code>_UPGRADES[9]</code> em <code>store.py</code>):**</p>
 <ul>
 <li><code>atlas_rules(project_id TEXT NOT NULL, rule_id TEXT NOT NULL, text TEXT NOT NULL, source TEXT, demand_id TEXT, updated_at REAL, PRIMARY KEY(project_id, rule_id))</code></li>
 <li><code>atlas_tech(project_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, deps TEXT DEFAULT &#x27;[]&#x27;, last_seen_sha TEXT, demand_id TEXT, updated_at REAL, PRIMARY KEY(project_id, name))</code></li>
 <li>Dois índices por <code>demand_id</code>.</li>
 </ul>
-<p><strong>Armazenamento:</strong> <code>service.save_atlas()</code> (service.py:229-277) faz upsert por <code>project_id</code>; preserva entradas ausentes como divergências; grava documento pt-BR por demanda. Chave primária por <code>(project_id, rule_id/name)</code> garante reuso entre demandas.</p>
+<p><strong>Armazenamento:</strong> <code>Service.save_atlas()</code> (<code>service.py</code>) faz upsert por <code>project_id</code>; preserva entradas ausentes como divergências; grava documento pt-BR por demanda. Chave primária por <code>(project_id, rule_id/name)</code> garante reuso entre demandas.</p>
 <p><strong>Exportação:</strong></p>
 <ul>
 <li><code>render_atlas_markdown()</code>: tabela md por atlas kind, em pt-BR, com mascaramento via <code>mask()</code>.</li>
 <li><code>render_doc_html()</code>: HTML autocontido, sem CDN.</li>
-<li><code>render_atlas_drawio()</code> (docs_export.py:403-443): formato <code>mxfile/mxGraphModel</code> XML válido; uma caixa por entrada (título + descrição); layout em grade configurável; sem dependências externas; título pt-BR por atlas kind.</li>
-<li><code>export()</code> (docs_export.py:446-495): gera <code>atlas_rules.md</code>, <code>atlas_rules.html</code>, <code>atlas_rules.drawio</code>, <code>atlas_tech.md</code>, <code>atlas_tech.html</code>, <code>atlas_tech.drawio</code> por demanda e por projeto (reuso quando a demanda não tem documento próprio).</li>
+<li><code>render_atlas_drawio()</code> (<code>docs_export.py</code>): formato <code>mxfile/mxGraphModel</code> XML válido; uma caixa por entrada (título + descrição); layout em grade configurável; sem dependências externas; título pt-BR por atlas kind.</li>
+<li><code>export()</code> (<code>docs_export.py</code>): gera <code>atlas_rules.md</code>, <code>atlas_rules.html</code>, <code>atlas_rules.drawio</code>, <code>atlas_tech.md</code>, <code>atlas_tech.html</code>, <code>atlas_tech.drawio</code> por demanda e por projeto (reuso quando a demanda não tem documento próprio).</li>
 </ul>
-<p><strong>Mascaramento:</strong> <code>_atlas_normalize()</code> (service.py:213-238) mascara <code>text/rule_id/source/name/kind/deps</code> antes do armazenamento; <code>render_atlas_markdown()</code> e <code>context.py:114-121</code> mascaram linhas legadas não mascaradas.</p>
-<p><strong>Contexto:</strong> <code>context.build()</code> popula <code>project.atlas</code> via <code>project_id</code> (context.py:104-116).</p>
+<p><strong>Mascaramento:</strong> <code>Service._atlas_normalize()</code> (<code>service.py</code>) mascara <code>text/rule_id/source/name/kind/deps</code> antes do armazenamento; <code>render_atlas_markdown()</code> e <code>context.build()</code> (<code>context.py</code>) mascaram linhas legadas não mascaradas.</p>
+<p><strong>Contexto:</strong> <code>context.build()</code> popula <code>project.atlas</code> via <code>project_id</code>.</p>
 <p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/docs_export.py</code>, <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/store.py</code>, <code>src/nowuseeme/context.py</code>, <code>src/nowuseeme/mcp_server.py</code></p>
 <p><strong>Rastreabilidade:</strong> AC-10</p>
 <hr>
 <h3>AD-18 — Endurecimento de segurança (AC-12): triagem, modelo de ameaça, mascaramento</h3>
 <p><strong>Problema:</strong> Achados de segurança eram registrados sem política de severidade, sem modelo de ameaça versionado e sem mascaramento de segredos no banco.</p>
 <p><strong>Decisão:</strong></p>
-<p>**Migração M-08 e M-09 (<code>_UPGRADES[11]</code>):**</p>
+<p>**Migração M-08 e M-09 (<code>_UPGRADES[11]</code> em <code>store.py</code>):**</p>
 <ul>
 <li><code>threat_models(id, demand_id, version, content, sha256, author, created_at; UNIQUE(demand_id, version))</code></li>
 <li><code>security_findings(id, demand_id, card_id, kind CHECK(&#x27;secret&#x27;,&#x27;injection&#x27;,&#x27;authz&#x27;,&#x27;dependency&#x27;,&#x27;other&#x27;), severity CHECK(&#x27;critical&#x27;,&#x27;high&#x27;,&#x27;medium&#x27;,&#x27;low&#x27;), status CHECK(&#x27;open&#x27;,&#x27;resolved&#x27;,&#x27;false_positive&#x27;,&#x27;accepted&#x27;,&#x27;redacted&#x27;), location, detail, acceptance_by, acceptance_note, evidence_id, created_by, created_at, updated_at)</code></li>
 </ul>
 <p><strong>Política de severidade:</strong></p>
 <ul>
-<li>Mover card <code>security → qa</code>: recusa se há achado <code>open</code> de severidade <code>critical</code> ou <code>high</code> para o card ou com <code>card_id IS NULL</code> (service.py:596-608).</li>
+<li>Mover card <code>security → qa</code>: <code>Service.move_card()</code> em <code>service.py</code> recusa se há achado <code>open</code> de severidade <code>critical</code> ou <code>high</code> para o card ou com <code>card_id IS NULL</code> (<code>security_finding_open</code>).</li>
 <li><code>medium/low</code>: não bloqueiam o card.</li>
 </ul>
-<p><strong>Scanner mascarado:</strong> <code>redact.py:43-68</code> — <code>find_secret_spans()</code> retorna <code>pattern + offset + masked_excerpt</code>; fingerprint <code>sha256[:16]</code>; output CLI mascarado; <code>security.py:79-100</code> gera <code>pattern/severity/path/line/column/fingerprint/redacted</code>.</p>
-<p><strong>Modelo de ameaça:</strong> <code>service.save_threat_model()</code> (service.py:281-301): versionado por demanda, mascarado; kind=<code>threat</code> em pt-BR; <code>context.py:122-132</code> expõe <code>project.threat_model</code>; MCP <code>nusm_save_threat_model</code>.</p>
-<p><strong>Mascaramento de atlas:</strong> <code>_atlas_normalize()</code> mascara campos sensíveis antes do armazenamento; <code>render_atlas_markdown()</code> e <code>context.py</code> mascaram linhas legadas (FINDING-M16 resolvido).</p>
+<p><strong>Scanner mascarado:</strong> <code>find_secret_spans()</code> em <code>redact.py</code> retorna <code>pattern + offset + masked_excerpt</code>; fingerprint <code>sha256[:16]</code>; output CLI mascarado; <code>scan_text()</code> em <code>security.py</code> gera <code>pattern/severity/path/line/column/fingerprint/redacted</code>.</p>
+<p><strong>Modelo de ameaça:</strong> <code>Service.save_threat_model()</code> (<code>service.py</code>): versionado por demanda, mascarado; kind=<code>threat</code> em pt-BR; <code>context.build()</code> expõe <code>project.threat_model</code>; MCP <code>nusm_save_threat_model</code>.</p>
+<p><strong>Mascaramento de atlas:</strong> <code>Service._atlas_normalize()</code> mascara campos sensíveis antes do armazenamento; <code>render_atlas_markdown()</code> e <code>context.build()</code> mascaram linhas legadas (FINDING-M16 resolvido).</p>
 <p><strong>Documentação:</strong> <code>docs/security/irreversible-actions.md</code>, <code>secret-scanning-triage.md</code>, <code>severity-policy.md</code>, <code>threat-model.md</code> (todos em pt-BR).</p>
 <p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/security.py</code>, <code>src/nowuseeme/redact.py</code>, <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/store.py</code>, <code>src/nowuseeme/context.py</code>, <code>src/nowuseeme/mcp_server.py</code>, <code>docs/security/*.md</code></p>
 <p><strong>Rastreabilidade:</strong> AC-12</p>
@@ -287,52 +285,84 @@
 <p><strong>Problema:</strong> O aceite de achados <code>critical</code> ou <code>high</code> aceitava <code>accepted_by</code> em texto livre preenchido pelo <code>security-agent</code>, permitindo auto-aceite sem supervisão do operador.</p>
 <p><strong>Decisão:</strong></p>
 <ul>
-<li><code>service.py:341-353</code>: ao aceitar um achado, se <code>severity_blocks(severity)</code> for verdadeiro:</li>
+<li><code>Service.triage_finding()</code> em <code>service.py</code>: ao aceitar um achado, se <code>security.severity_blocks(severity)</code> for verdadeiro:</li>
 </ul>
 <ol>
 <li>Exige <code>actor == &quot;operator&quot;</code>, senão <code>Refused(operator_required)</code>.</li>
-<li>Exige <code>accepted_by</code> identificando operador (valor <code>&quot;operator&quot;</code>, <code>&quot;operador&quot;</code> ou prefixo <code>&quot;operator&quot;</code> em lowercase), senão <code>Refused(operator_required)</code> com mensagem <code>&quot;{severity} finding acceptance requires accepted_by=operator&quot;</code>.</li>
+<li>Exige <code>accepted_by</code> identificando operador (valor <code>&quot;operator&quot;</code>, <code>&quot;operador&quot;</code> ou prefixos <code>operator </code>/<code>operator(</code>/<code>operator:</code>/<code>operator-</code> e equivalentes em <code>operador</code>), senão <code>Refused(operator_required)</code> com mensagem <code>&quot;{severity} finding acceptance requires accepted_by=operator&quot;</code>.</li>
 <li>A recusa ocorre antes de qualquer escrita no banco (linha permanece <code>open</code>, <code>acceptance_by=NULL</code>).</li>
 </ol>
 <ul>
 <li><code>medium/low</code>: security-agent ou operador podem aceitar sem restrição adicional.</li>
-<li>Bloqueio <code>security → qa</code> permanece intacto (service.py:610-617): achado <code>open critical/high</code> impede o avanço.</li>
+<li>Bloqueio <code>security → qa</code> permanece intacto em <code>Service.move_card()</code> (<code>service.py</code>): achado <code>open critical/high</code> impede o avanço.</li>
 </ul>
 <p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/security.py</code>, <code>docs/security/severity-policy.md</code></p>
 <p><strong>Rastreabilidade:</strong> AC-12, FINDING-M17</p>
 <hr>
-<h3>AD-20 — Métricas de relatório (CARD-METRICS-A) [a implementar]</h3>
-<p><strong>Escopo (card tas_53525b7ea053):</strong> implementar em <code>report.py</code> as métricas ausentes: DORA adaptado (5 métricas), SPACE adaptado, percentis p50/p80/p90/p95 de cycle time, tendência diária/7d, autonomia (toques/intervenções), glossário com fórmula, faixas de expectativa calibráveis, diagnóstico de cauda de lead, exclusão de boards de teste (<code>is_kit_cycle</code> + denylist), estimativa×realizado, previsto pelo scout×diff real. Renderizar no <code>report.html</code>. Sem dado → <code>&#x27;—&#x27;</code> nomeando a instrumentação ausente.</p>
-<p><strong>Restrição:</strong> não tocar em <code>store.py</code>/<code>schema.sql</code> ao mesmo tempo que CARD-NOTIFY e CARD-FLOW-OPS se houver alteração de schema.</p>
-<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/report.py</code>, possivelmente <code>src/nowuseeme/store.py</code>, <code>src/nowuseeme/schema.sql</code></p>
+<h3>AD-20 — Métricas de relatório (CARD-METRICS-A) [implementado — commits 1368d66, 6f71103]</h3>
+<p><strong>Card:</strong> <code>tas_53525b7ea053</code> (DONE). Implementação toda em <code>report.py</code> + <code>tests/test_report_metrics.py</code>; <strong>sem alteração de schema</strong> (SCHEMA_VERSION e <code>schema.sql</code> inalterados nesses commits).</p>
+<p><strong>Decisão implementada:</strong></p>
+<ul>
+<li><code>compute_metrics(store, demand_id)</code> em <code>report.py</code> (exposto por <code>compute()</code>) calcula: DORA adaptado (5 métricas; produção fora do alcance, nunca zero), SPACE adaptado (5 dimensões; dimensão sem instrumentação aparece como <code>—</code>), percentis lineares p50/p80/p90/p95 (<code>_percentile()</code>/<code>_percentiles_for()</code>), tendência diária UTC e 7d vs 7d anteriores, autonomia (toques/intervenções), estimativa P/M/G × realizado, previsto pelo scout (<code>scout_forecast</code>) × diff real (<code>diff_stat</code>), diagnóstico de cauda de lead time; glossário com fórmula e tooltip em <code>GLOSSARY</code>.</li>
+<li><strong>Sem schema novo</strong>: faixas de expectativa, denylist e metas de estimativa ficam na tabela <code>meta</code> existente — chaves <code>metrics.expectation_bands</code> (<code>BANDS_META_KEY</code>, <code>get_expectation_bands</code>/<code>set_expectation_bands</code>), <code>metrics.denylist</code> (<code>DENYLIST_META_KEY</code>, <code>get_metrics_denylist</code>/<code>set_metrics_denylist</code>) e <code>metrics.estimate_targets_s</code> (<code>ESTIMATE_TARGETS_META_KEY</code>, <code>get_estimate_targets</code>/<code>set_estimate_targets</code>), lidas/gravadas por <code>_meta_get()</code>/<code>_meta_set()</code>.</li>
+<li><strong>Validação (commit 6f71103):</strong> <code>_is_finite_number()</code> rejeita <code>bool</code>, <code>NaN</code> e <code>±Infinity</code> em faixas e metas; limites <code>MAX_BAND_ENTRIES=100</code>, <code>MAX_DENYLIST_ENTRIES=200</code>, <code>MAX_DENYLIST_TOKEN_LEN=4096</code>; <code>_denylist_match()</code> usa prefixos explícitos (<code>demand:</code>, <code>project:</code>/<code>project_id:</code>, <code>root:</code>/<code>project_root:</code>, <code>name:</code>/<code>project_name:</code>) e token sem prefixo não casa nome de projeto.</li>
+<li><strong>Exclusão de boards de teste:</strong> <code>_exclusion_info()</code> combina <code>is_kit_cycle</code> e denylist; <code>_scope_demands()</code> filtra demandas excluídas dos agregados.</li>
+<li><strong>Project root redigido:</strong> <code>_redacted_root_label()</code> devolve <code>denylist:project_root:#&lt;sha256[:12]&gt;</code>; o caminho local bruto nunca aparece em <code>excluded_reasons</code>, Markdown ou HTML.</li>
+<li><strong>Renderização:</strong> <code>render_markdown()</code> e <code>render_html()</code> (HTML autocontido, sem CDN); sem dado → <code>—</code> nomeando a instrumentação ausente; zero estimativa por LLM.</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/report.py</code>, <code>tests/test_report_metrics.py</code></p>
 <p><strong>Rastreabilidade:</strong> AC-05 (testes), parity #91 #93 #94 #97 #98 #99 #101 #102 #104 #107 #112</p>
 <hr>
-<h3>AD-21 — Watchdog de fila humana e notificação com recibo (CARD-NOTIFY) [a implementar]</h3>
-<p><strong>Escopo (card tas_7df7dc368bc2):</strong> watchdog que detecta pendências do operador &gt; 8h, agrupa em lote ≤3 e não duplica lembrete (#51); notificação ao operador fora da sessão com recibo durável no banco (#81). Criar módulo <code>src/nowuseeme/notify.py</code>.</p>
-<p><strong>Restrição:</strong> serializar com CARD-METRICS-A e CARD-FLOW-OPS se houver alteração de schema.</p>
-<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/notify.py</code> (novo), possivelmente <code>src/nowuseeme/store.py</code></p>
+<h3>AD-21 — Watchdog de fila humana e notificação com recibo (CARD-NOTIFY) [implementado — commit fb69651]</h3>
+<p><strong>Card:</strong> <code>tas_7df7dc368bc2</code> (DONE).</p>
+<p><strong>Decisão implementada:</strong> novo módulo <code>src/nowuseeme/notify.py</code>:</p>
+<ul>
+<li><code>scan_pending(store, now_ts, sla_hours=8.0)</code> detecta pendências do operador com SLA estrito <code>&gt; sla_hours</code> (padrão 8h, configurável; <code>DEFAULT_SLA_HOURS</code>); <code>run_watchdog()</code> agrupa em lotes ≤3 (<code>DEFAULT_BATCH_SIZE=3</code>); <code>send_notification()</code> grava recibo durável + outbox (<code>CHANNELS=(&#x27;outbox&#x27;,)</code>) + mensagem system; <code>acknowledge()</code> é idempotente via <code>COALESCE(acknowledged_at)</code>; <code>list_notifications()</code> lista recibos.</li>
+<li>Deduplicação determinística: id <code>ntf_</code> derivado de uuid5 de <code>kind:ref</code>, garantido pelo índice único <code>ix_notifications_item(item_kind, item_ref)</code> + <code>ON CONFLICT DO NOTHING</code>; <code>item_ref</code> carrega id de transição e versão de documento (reentrada de gate, rebloqueio e nova versão de documento geram novo lembrete).</li>
+<li>Schema <strong>v12</strong> (<code>_UPGRADES[12]</code> em <code>store.py</code>; tabela <code>notifications</code> em <code>schema.sql</code>); <code>apply.TABLES</code> e <code>DEMAND_TABLES</code> em <code>service.py</code> incluem <code>notifications</code>.</li>
+<li>CLI: <code>notify</code>, <code>notify-list</code>, <code>notify-ack</code> em <code>cli.py</code>. Testes em <code>tests/test_notify.py</code>.</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/notify.py</code> (novo), <code>src/nowuseeme/store.py</code>, <code>src/nowuseeme/schema.sql</code>, <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/apply.py</code>, <code>src/nowuseeme/cli.py</code>, <code>tests/test_notify.py</code></p>
 <p><strong>Rastreabilidade:</strong> parity #51 #81</p>
 <hr>
-<h3>AD-22 — Dispatcher TTL/retry/unlock auditado/doctor MR (CARD-FLOW-OPS) [a implementar]</h3>
-<p><strong>Escopo (card tas_af8d7e7f2100):</strong> dispatcher com claim TTL/retry/cooldown/promoção por pai (#77); destravamento auditado de card parado via CLI/MCP (#79); doctor detecta card parado cujo MR já mergeou (#82).</p>
-<p><strong>Restrição:</strong> serializar com CARD-METRICS-A e CARD-NOTIFY se houver alteração de schema.</p>
-<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/doctor.py</code>, <code>src/nowuseeme/cli.py</code>, <code>src/nowuseeme/mcp_server.py</code></p>
+<h3>AD-22 — Dispatcher TTL/retry/unlock auditado/doctor MR (CARD-FLOW-OPS) [implementado — commit 0fa3767]</h3>
+<p><strong>Card:</strong> <code>tas_af8d7e7f2100</code> (DONE).</p>
+<p><strong>Decisão implementada:</strong></p>
+<ul>
+<li>Novo módulo <code>src/nowuseeme/dispatcher.py</code>: dispatcher com claim TTL (<code>CLAIM_TTL=300</code>), tentativas (<code>MAX_ATTEMPTS=2</code>), cooldown (<code>COOLDOWN=60</code>) e promoção por pai; funções <code>enqueue()</code>, <code>get()</code>, <code>list_items()</code>, <code>reclaim_expired()</code>, <code>claim()</code>, <code>complete()</code> (recusa dono expirado/outro; promove pai <code>waiting</code> → <code>queued</code> quando os filhos estão <code>done</code>), <code>fail()</code> (esgota tentativas → <code>gave_up</code>; rate limit → cooldown) e <code>requeue()</code>.</li>
+<li>Destravamento auditado de card parado (#79): <code>Service.unlock_card()</code>, <code>Service.retry_card()</code> (devolve security/qa/validation → dev, reabre critérios verificados, reseta itens do dispatcher) e <code>Service.verify_card()</code> (somente leitura + auditoria) em <code>service.py</code>; limite <code>CARD_TOUCH_LIMIT=3</code>; auditoria na tabela <code>card_audits</code>; CLI <code>unlock</code>, <code>retry</code>, <code>verify</code>; MCP <code>nusm_unlock_card</code>, <code>nusm_retry_card</code>, <code>nusm_verify_card</code>.</li>
+<li>Doctor (#82): <code>_check_stuck_merged()</code> em <code>doctor.py</code> detecta card parado cujo branch/MR já mergeou (<code>_gh_merged()</code> + <code>_branch_merged()</code>, com fallback <code>git merge-base --is-ancestor</code>), integrado a <code>run()</code>.</li>
+<li>Schema <strong>v13</strong> (<code>_UPGRADES[13]</code> em <code>store.py</code>: <code>dispatcher_items</code> + <code>card_audits</code>; idêntico em <code>schema.sql</code>); <code>apply.TABLES</code>/<code>KIND_TABLES</code> incluem as tabelas novas; <code>DEMAND_TABLES</code> em <code>service.py</code> ainda omite <code>dispatcher_items</code>/<code>card_audits</code> (achado L39 low, não bloqueante).</li>
+<li>Testes em <code>tests/test_flow_ops.py</code>.</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/dispatcher.py</code> (novo), <code>src/nowuseeme/store.py</code>, <code>src/nowuseeme/schema.sql</code>, <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/apply.py</code>, <code>src/nowuseeme/doctor.py</code>, <code>src/nowuseeme/cli.py</code>, <code>src/nowuseeme/mcp_server.py</code>, <code>tests/test_flow_ops.py</code></p>
 <p><strong>Rastreabilidade:</strong> parity #77 #79 #82</p>
 <hr>
-<h3>AD-23 — Página de saúde e export de AGENTS.md (CARD-HEALTH-DOCS) [a implementar]</h3>
-<p><strong>Escopo (card tas_b7293d5b2464):</strong> página HTML autocontida com saúde por iniciativa/membro/global (#103); export <code>AGENTS.md</code> de contexto do projeto gerado deterministicamente (#65). Apenas leitura de métricas; sem alteração de schema.</p>
-<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/docs_export.py</code>, <code>src/nowuseeme/adapters/claude_code.py</code></p>
+<h3>AD-23 — Página de saúde e export de AGENTS.md (CARD-HEALTH-DOCS) [implementado — commit 4970f20]</h3>
+<p><strong>Card:</strong> <code>tas_b7293d5b2464</code> (DONE).</p>
+<p><strong>Decisão implementada:</strong></p>
+<ul>
+<li>Página de saúde (#103): <code>compute_project_health(store, project_id=None)</code> e <code>render_health_html()</code> em <code>report.py</code> cobrem os três recortes — por iniciativa/demanda, por membro e global (<code>project_id=None</code> agrega todos os projetos); <code>export_health()</code> em <code>docs_export.py</code> grava <code>docs/now-u-see-me/health.html</code>; CLI <code>health</code>.</li>
+<li>Export <code>AGENTS.md</code> (#65): <code>export_agents_md(store, project_id, project_root, check=False)</code> em <code>docs_export.py</code> gera de forma determinística o bloco entre <code>&lt;!-- BEGIN: nowuseeme-project-context --&gt;</code> e <code>&lt;!-- END: nowuseeme-project-context --&gt;</code> (contexto do projeto: demandas, contagem do atlas, comandos), preservando o restante do arquivo; <code>check=True</code> acusa conteúdo desatualizado; CLI <code>export-agents-md</code>.</li>
+<li>Somente leitura de métricas; sem alteração de schema. Testes em <code>tests/test_health.py</code>.</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/report.py</code>, <code>src/nowuseeme/docs_export.py</code>, <code>src/nowuseeme/cli.py</code>, <code>tests/test_health.py</code></p>
 <p><strong>Rastreabilidade:</strong> parity #103 #65</p>
 <hr>
-<h3>AD-24 — README quickstart e capacidades do Codex (CARD-README-CODEX) [a implementar]</h3>
-<p><strong>Escopo (card tas_5e3dca7d6db4, em dev):</strong> <code>README.md</code> com quickstart/troubleshooting/FAQ (#189); preencher capacidades em <code>adapters/codex.py</code> (isolated_windows, event_hooks, headless, quota_reading, model_per_role) com base em avaliação da documentação pública do Codex CLI, citando fonte/URL e SHA no evidence (#160).</p>
-<p><strong>Restrição:</strong> Codex CLI não está no PATH da máquina de CI; a avaliação é baseada em documentação pública.</p>
+<h3>AD-24 — README quickstart e capacidades do Codex (CARD-README-CODEX) [implementado — commit 277e3f9]</h3>
+<p><strong>Card:</strong> <code>tas_5e3dca7d6db4</code> (DONE).</p>
+<p><strong>Decisão implementada:</strong></p>
+<ul>
+<li><code>README.md</code>: seções Quickstart, Troubleshooting e FAQ adicionadas (#189).</li>
+<li><code>adapters/codex.py</code>: <code>CAPABILITIES</code> preenchido — <code>isolated_windows=degraded</code>, <code>event_hooks=degraded</code>, <code>headless=degraded</code>, <code>quota_reading=absent</code>, <code>thread_mentions=degraded</code>, <code>model_per_role=absent</code>; <code>CAPABILITY_NOTES</code> registra nota e URL da documentação pública do Codex CLI por capacidade (#160). Codex CLI não está instalado na máquina de avaliação; nada é verificado em runtime.</li>
+<li><code>tests/test_adapters_sim.py</code> atualizado. Sem alteração de schema.</li>
+</ul>
 <p><strong>Arquivos afetados:</strong> <code>README.md</code>, <code>src/nowuseeme/adapters/codex.py</code>, <code>tests/test_adapters_sim.py</code></p>
 <p><strong>Rastreabilidade:</strong> parity #189 #160</p>
 <hr>
 <h2>3. Esquema do Banco de Dados — Histórico de Migrações</h2>
-<p>O versionamento usa <code>meta.schema_version</code> (tabela <code>meta(key, value)</code>), lido via <code>SELECT value FROM meta WHERE key=&#x27;schema_version&#x27;</code> (store.py:177-182). <strong>Nunca</strong> <code>PRAGMA user_version</code>.</p>
-<p>Antes de cada migração em banco com dados, um backup é criado em <code>{NUSM_HOME}/backups/</code> com sidecar <code>.sha256</code> para verificação de integridade (store.py:191-199). <code>backup.restore()</code> exige o sidecar (backup.py:94-98).</p>
+<p>O versionamento usa <code>meta.schema_version</code> (tabela <code>meta(key, value)</code>), lido via <code>Store.schema_version()</code> em <code>store.py</code> (<code>SELECT value FROM meta WHERE key=&#x27;schema_version&#x27;</code>). <strong>Nunca</strong> <code>PRAGMA user_version</code>.</p>
+<p>Antes de cada migração em banco com dados, <code>Store.migrate()</code> cria um backup em <code>{NUSM_HOME}/backups/</code> com sidecar <code>.sha256</code> (<code>_sha_file()</code>) para verificação de integridade. <code>restore()</code> em <code>backup.py</code> exige o sidecar.</p>
 <div class="table-wrap"><table><thead><tr><th>Versão</th><th>_UPGRADES</th><th>Conteúdo</th><th>AD / Card</th></tr></thead><tbody>
 <tr><td>v1</td><td>schema.sql</td><td>Tabelas base: projects, demands, phases, cards, documents, evidence, decisions, criteria, meta, claims, applied, messages</td><td>—</td></tr>
 <tr><td>v2</td><td>2</td><td>demands.risk_flags, decisions.doc_version, evidence.author, applied.result, índice único ux_decisions_message</td><td>—</td></tr>
@@ -345,10 +375,12 @@
 <tr><td>v9</td><td>9</td><td>atlas_rules(project_id, rule_id, text, source, demand_id, updated_at) + atlas_tech(project_id, name, kind, deps, last_seen_sha, demand_id, updated_at)</td><td>AD-17 / M-07</td></tr>
 <tr><td>v10</td><td>10</td><td>demands.is_kit_cycle + cycle_snapshots(id, demand_id, created_at, prd_md, trd_md, report_html, decisions_json)</td><td>AD-16 / M-04 + M-05</td></tr>
 <tr><td>v11</td><td>11</td><td>threat_models(id, demand_id, version, content, sha256, author) + security_findings(id, demand_id, card_id, kind, severity, status, ...)</td><td>AD-18 / M-08 + M-09</td></tr>
+<tr><td>v12</td><td>12</td><td>notifications(id, demand_id, item_kind CHECK(&#x27;pending_gate&#x27;,&#x27;blocked_card&#x27;,&#x27;operator_mention&#x27;), item_ref, channel, sent_at, acknowledged_at, batch_id) + índice único ix_notifications_item(item_kind, item_ref)</td><td>AD-21 / CARD-NOTIFY</td></tr>
+<tr><td>v13</td><td>13</td><td>dispatcher_items(id, demand_id, card_id, parent_id, status CHECK(&#x27;waiting&#x27;,&#x27;queued&#x27;,&#x27;claimed&#x27;,&#x27;done&#x27;,&#x27;gave_up&#x27;), attempts, max_attempts, cooldown, available_at, claim_ttl, claimed_by, claimed_at, claim_expires_at, last_error, created_at, updated_at) + card_audits(id, demand_id, card_id, action CHECK(&#x27;unlock&#x27;,&#x27;retry&#x27;,&#x27;verify&#x27;), actor, reason, detail, created_at)</td><td>AD-22 / CARD-FLOW-OPS</td></tr>
 </tbody></table></div>
 <p><strong>Notas de reversibilidade:</strong></p>
 <ul>
-<li>v7-v11: backup pré-migração com sidecar <code>.sha256</code> permite restauração via <code>backup.restore()</code>.</li>
+<li>v7-v13: backup pré-migração com sidecar <code>.sha256</code> permite restauração via <code>backup.restore()</code>.</li>
 <li>Reverter schema: <code>DROP</code> das tabelas adicionadas + restaurar backup + reabrir <code>Store</code> para reaplicar.</li>
 <li>Nenhum <code>DOWN</code> explícito: reversão por restauração de backup (padrão da classe).</li>
 </ul>
@@ -376,35 +408,37 @@
 <tr><td>AC-19</td><td>AD-15</td><td>tas_62b56494e1b4</td><td>DONE</td></tr>
 <tr><td>AC-20</td><td>AD-16</td><td>tas_0fe4f8e7ad34</td><td>DONE</td></tr>
 </tbody></table></div>
-<p><strong>Métricas/parity pendentes:</strong> parity #51 #65 #77 #79 #81 #82 #91–#94 #97–#99 #101 #102 #103 #104 #107 #112 #160 #172 #189 — cobertos pelos cards CARD-METRICS-A, CARD-NOTIFY, CARD-FLOW-OPS, CARD-HEALTH-DOCS, CARD-README-CODEX.</p>
+<p><strong>Métricas/parity implementadas (commits):</strong> AD-20/#91 #93 #94 #97 #98 #99 #101 #102 #104 #107 #112 → CARD-METRICS-A (1368d66, 6f71103); AD-21/#51 #81 → CARD-NOTIFY (fb69651); AD-22/#77 #79 #82 → CARD-FLOW-OPS (0fa3767); AD-23/#103 #65 → CARD-HEALTH-DOCS (4970f20); AD-24/#189 #160 → CARD-README-CODEX (277e3f9).</p>
 <hr>
-<h2>5. Componentes implementados no HEAD (5c88d34)</h2>
+<h2>5. Componentes implementados no HEAD (b974334)</h2>
 <pre><code>src/nowuseeme/
-  auto_session.py          AD-14: reserva/dispatch/release atômicos
+  auto_session.py          AD-14: reserva/dispatch/release atômicos; token por stdin
   backup.py                AD-16: restore com verificação de sidecar .sha256
   board.py                 AD-04: multi-sessão, /api/sessions, isolamento
-  cli.py                   AD-07, AD-11, AD-13, AD-16: CLI completo
+  cli.py                   AD-07, AD-11, AD-13, AD-16, AD-21, AD-22, AD-23: CLI completo
   context.py               AD-02, AD-17, AD-18: skills, atlas, threat_model
-  doctor.py                AD-11: --fix, --json, exit codes
-  docs_export.py           AD-05, AD-17: HTML, atlas md+html+drawio
+  dispatcher.py            AD-22: dispatcher TTL/retry/cooldown/promoção por pai
+  doctor.py                AD-11, AD-22: --fix, --json, exit codes, checagem de MR mergeado
+  docs_export.py           AD-05, AD-17, AD-23: HTML, atlas md+html+drawio, health.html, AGENTS.md
   hook_client.py           AD-03: auto-start daemon
   hook_daemon.py           AD-03: HTTP 18766, WAL, idle timeout
-  mcp_server.py            todos os ADs: 20+ ferramentas MCP
+  mcp_server.py            todos os ADs: ferramentas MCP (inclui unlock/retry/verify)
+  notify.py                AD-21: watchdog de fila humana + recibo durável
   redact.py                AD-18: find_secret_spans, mascaramento
-  report.py                AD-15: parse_learning, render, kit_history
+  report.py                AD-15, AD-20, AD-23: learning, métricas, health
   security.py              AD-18, AD-19: severity_blocks, scanner, triagem
-  service.py               AD-04..AD-19: lógica de negócio central
+  service.py               AD-04..AD-22: lógica de negócio central
   skills_router.py         AD-02: route(role, card_type)
-  store.py                 v1-v11: migrações, store.write() (BEGIN IMMEDIATE)
+  store.py                 v1-v13: migrações, store.write() (BEGIN IMMEDIATE)
   profiles/souls/*.md      AD-01: 9 SOULs como arquivos
   skills/*/SKILL.md        AD-12: skills por papel
-  adapters/hermes.py       AD-09: adapter Hermes
+  adapters/hermes.py       AD-09: adapter Hermes; session_secret por stdin
   adapters/claude_code.py  AD-09: adapter Claude Code
-  adapters/codex.py        AD-24: capacidades TBD (em andamento)</code></pre>
+  adapters/codex.py        AD-09, AD-24: capacidades em CAPABILITIES</code></pre>
 <hr>
 <h2>6. Achados abertos (não bloqueantes)</h2>
 <div class="table-wrap"><table><thead><tr><th>ID</th><th>Descrição</th><th>Severidade</th><th>Decisão</th></tr></thead><tbody>
-<tr><td>FINDING-L13</td><td>report.py:43 <code>_latest_learning</code> sem <code>TypeError</code> para blob corrompido</td><td>low</td><td>follow-up</td></tr>
+<tr><td>FINDING-L13</td><td><code>report.py</code> <code>_latest_learning</code> sem <code>TypeError</code> para blob corrompido</td><td>low</td><td>follow-up</td></tr>
 <tr><td>FINDING-L14</td><td>itens de aprendizado podem conter newlines (HTML escaped, md não)</td><td>low</td><td>follow-up</td></tr>
 <tr><td>FINDING-L15</td><td>newline injection em markdown de regras do atlas</td><td>low</td><td>follow-up</td></tr>
 <tr><td>FINDING-L16</td><td>schema v9/v10/v11 sem entrada DOWN explícita</td><td>low</td><td>padrão da classe</td></tr>
