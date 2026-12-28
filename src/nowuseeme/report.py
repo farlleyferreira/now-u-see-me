@@ -1,7 +1,9 @@
 """Cycle report: every number is computed from the database by code. Missing data renders as '—'."""
 from __future__ import annotations
 
+import datetime
 import json
+import time
 import zlib
 from collections import defaultdict
 from html import escape
@@ -58,6 +60,727 @@ CLAIM_CATEGORIES = (
 )
 
 
+BANDS_META_KEY = "metrics.expectation_bands"
+DENYLIST_META_KEY = "metrics.denylist"
+ESTIMATE_TARGETS_META_KEY = "metrics.estimate_targets_s"
+
+# Default expectation bands (#104): every threshold can be overridden in meta without a schema change.
+# lower_is_better: value > warn => warn; value > bad => bad.  higher_is_better: value < warn => warn; value < bad => bad.
+DEFAULT_EXPECTATION_BANDS = {
+    "lead_time_p50_s": {"warn": 8 * 3600, "bad": 24 * 3600, "direction": "lower_is_better"},
+    "lead_time_p95_s": {"warn": 24 * 3600, "bad": 72 * 3600, "direction": "lower_is_better"},
+    "delivery_frequency_per_week": {"warn": 2.0, "bad": 1.0, "direction": "higher_is_better"},
+    "change_failure_rate": {"warn": 0.20, "bad": 0.40, "direction": "lower_is_better"},
+    "failed_recovery_time_p50_s": {"warn": 4 * 3600, "bad": 12 * 3600, "direction": "lower_is_better"},
+    "fpy": {"warn": 0.80, "bad": 0.50, "direction": "higher_is_better"},
+    "touches_per_done_card": {"warn": 3.0, "bad": 6.0, "direction": "lower_is_better"},
+}
+DEFAULT_ESTIMATE_TARGETS_S = {"low": 2 * 3600, "medium": 8 * 3600, "high": 24 * 3600}
+
+# #102: every metric shown in the report has a formula and tooltip (pt-BR).
+GLOSSARY = (
+    {"key": "lead_time", "term": "Tempo de entrega (lead time)",
+     "formula": "mediana(p50) e p95 de (demand.closed_at − demand.created_at) das demandas concluídas",
+     "tooltip": "Tempo entre a abertura da demanda e pronta para merge; produção fica fora do alcance do kit."},
+    {"key": "delivery_frequency_per_week", "term": "Frequência de entrega",
+     "formula": "demandas concluídas ÷ max(1, semanas entre a primeira abertura e a última conclusão)",
+     "tooltip": "Entregas por semana no banco; não é deploy em produção."},
+    {"key": "change_failure_rate", "term": "Taxa de falha em mudança",
+     "formula": "transições qa→dev e security→dev ÷ cards distintos que alcançaram validation ou done",
+     "tooltip": "Retrabalho que volta ao desenvolvimento em relação aos cards entregues/validados."},
+    {"key": "failed_recovery_time", "term": "Tempo de recuperação de falha",
+     "formula": "mediana(p50) de (próxima transição dev→security/qa/validation/done − transição de retorno para dev)",
+     "tooltip": "Quanto tempo um card retornado leva para voltar ao fluxo."},
+    {"key": "production_out_of_reach", "term": "Deploys em produção e incidentes",
+     "formula": "fora do alcance do kit: o fluxo termina em pronta para merge",
+     "tooltip": "Não é zero: requer instrumentação de deploy e incidentes, ausente no banco."},
+    {"key": "percentiles", "term": "Percentis de tempo de ciclo",
+     "formula": "percentil linear p50/p80/p90/p95 sobre durações de fase (demanda) e ciclo de cards concluídos por responsável (agente)",
+     "tooltip": "k=(n−1)·p/100; interpolação linear entre os valores ordenados."},
+    {"key": "space", "term": "SPACE adaptado",
+     "formula": "satisfação (não instrumentada) · desempenho (FPY, claims verificadas) · atividade (runs, evidências, tokens) · comunicação (mensagens, handoffs, claims) · eficiência (duração de runs, retrabalho, falhas operacionais)",
+     "tooltip": "Cobertura das cinco dimensões SPACE com dados do banco; dimensão sem instrumentação aparece como —."},
+    {"key": "trend", "term": "Tendência diária e 7 dias",
+     "formula": "contagem por dia UTC de demandas concluídas (closed_at) e retornos qa→dev/security→dev; janela móvel de 7 dias comparada aos 7 dias anteriores",
+     "tooltip": "Série calculada do banco; exclui is_kit_cycle e denylist."},
+    {"key": "autonomy", "term": "Autonomia do operador",
+     "formula": "toques = mensagens do operador/intervenções + decisões + transições + card_audits com actor=operator; tempo de resposta = espera humana ÷ decisões do operador",
+     "tooltip": "Mede toques e intervenções humanas registrados no banco, sem contar mensagens dos agentes."},
+    {"key": "estimate_vs_actual", "term": "Estimativa x realizado",
+     "formula": "mediana do ciclo de cards concluídos (done − created_at) agrupada pela complexidade P/M/G (low/medium/high) ÷ meta calibrável targets_s",
+     "tooltip": "Usa a complexidade do card como estimativa P/M/G; estimativa explícita de duração não existe no schema."},
+    {"key": "scout_vs_diff", "term": "Previsto pelo scout x diff real",
+     "formula": "interseção / previsto (recall) e interseção / real (precisão) entre evidências scout_forecast e diff_stat (JSON {files|repos: [...]})",
+     "tooltip": "Sem evidências estruturadas no banco, reporta — nomeando a instrumentação ausente."},
+    {"key": "lead_tail", "term": "Diagnóstico de cauda de lead time",
+     "formula": "p95 de (closed_at − created_at) comparado à faixa configurável; demandas com ciclo ≥ p95 listadas com espera humana, retrabalho e fase mais lenta",
+     "tooltip": "Anexo forense gerado por números do banco quando o p95 sai da faixa."},
+    {"key": "bands", "term": "Faixas de expectativa",
+     "formula": "configuráveis em meta 'metrics.expectation_bands' (warn, bad, direction); veredito bom/atenção/ruim",
+     "tooltip": "Limites calibráveis sem alterar schema; padrão embutido no código."},
+)
+
+
+def _meta_get(store: Store, key: str, default):
+    row = store.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    if row is None:
+        return json.loads(json.dumps(default))
+    try:
+        return json.loads(row[0])
+    except (ValueError, TypeError):
+        return json.loads(json.dumps(default))
+
+
+def _meta_set(store: Store, key: str, value) -> None:
+    with store.write() as c:
+        c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                  (key, json.dumps(value, ensure_ascii=False)))
+
+
+def get_expectation_bands(store: Store) -> dict:
+    """Return the configurable expectation bands (#104), merged over defaults."""
+    raw = _meta_get(store, BANDS_META_KEY, {})
+    bands = json.loads(json.dumps(DEFAULT_EXPECTATION_BANDS))
+    if isinstance(raw, dict):
+        for key, val in raw.items():
+            if isinstance(val, dict):
+                merged = dict(bands.get(key) or {})
+                for k in ("warn", "bad"):
+                    if isinstance(val.get(k), (int, float)):
+                        merged[k] = float(val[k])
+                if val.get("direction") in ("lower_is_better", "higher_is_better"):
+                    merged["direction"] = val["direction"]
+                bands[key] = merged
+    return bands
+
+
+def set_expectation_bands(store: Store, bands: dict) -> dict:
+    """Persist expectation band overrides (warn/bad/direction) in meta; returns effective bands."""
+    if not isinstance(bands, dict):
+        raise ValueError("bands must be an object")
+    clean: dict = {}
+    for key, val in bands.items():
+        if not isinstance(key, str) or not isinstance(val, dict):
+            raise ValueError("each band must be an object keyed by metric id")
+        entry: dict = {}
+        for k in ("warn", "bad"):
+            if k in val:
+                if not isinstance(val[k], (int, float)):
+                    raise ValueError(f"{key}.{k} must be numeric")
+                entry[k] = val[k]
+        if "direction" in val:
+            if val["direction"] not in ("lower_is_better", "higher_is_better"):
+                raise ValueError(f"{key}.direction invalid")
+            entry["direction"] = val["direction"]
+        clean[key] = entry
+    _meta_set(store, BANDS_META_KEY, clean)
+    return get_expectation_bands(store)
+
+
+def get_estimate_targets(store: Store) -> dict:
+    raw = _meta_get(store, ESTIMATE_TARGETS_META_KEY, {})
+    targets: dict = {k: float(v) for k, v in DEFAULT_ESTIMATE_TARGETS_S.items()}
+    if isinstance(raw, dict):
+        for k in targets:
+            val = raw.get(k)
+            if isinstance(val, (int, float)) and val > 0:
+                targets[k] = float(val)
+    return targets
+
+
+def set_estimate_targets(store: Store, targets: dict) -> dict:
+    if not isinstance(targets, dict):
+        raise ValueError("targets must be an object")
+    clean: dict = {}
+    for k, v in targets.items():
+        if k not in DEFAULT_ESTIMATE_TARGETS_S:
+            raise ValueError(f"unknown estimate class {k!r}")
+        if not isinstance(v, (int, float)) or v <= 0:
+            raise ValueError(f"{k} target must be a positive number")
+        clean[k] = v
+    _meta_set(store, ESTIMATE_TARGETS_META_KEY, clean)
+    return get_estimate_targets(store)
+
+
+def get_metrics_denylist(store: Store) -> list:
+    raw = _meta_get(store, DENYLIST_META_KEY, [])
+    if not isinstance(raw, list):
+        return []
+    return [str(x).strip() for x in raw if isinstance(x, str) and x.strip()]
+
+
+def set_metrics_denylist(store: Store, entries: list) -> list:
+    if not isinstance(entries, list) or not all(isinstance(x, str) and x.strip() for x in entries):
+        raise ValueError("denylist must be a list of non-empty strings")
+    clean = sorted({x.strip() for x in entries})
+    _meta_set(store, DENYLIST_META_KEY, clean)
+    return clean
+
+
+def _percentile(values, p: float):
+    """Linear-interpolation percentile (numpy-style): k=(n-1)*p/100. None when empty."""
+    xs = sorted(float(v) for v in values if v is not None)
+    if not xs:
+        return None
+    if len(xs) == 1:
+        return xs[0]
+    k = (len(xs) - 1) * (float(p) / 100.0)
+    lo = int(k)
+    hi = min(lo + 1, len(xs) - 1)
+    frac = k - lo
+    return xs[lo] + (xs[hi] - xs[lo]) * frac
+
+
+def _percentiles_for(values) -> dict:
+    if not values:
+        return {"n": 0, "p50": None, "p80": None, "p90": None, "p95": None}
+    return {"n": len(values), "p50": _percentile(values, 50), "p80": _percentile(values, 80),
+            "p90": _percentile(values, 90), "p95": _percentile(values, 95)}
+
+
+def _band_status(value, band: dict | None) -> str:
+    """good / warn / bad / neutral according to a configurable expectation band."""
+    if value is None or not band:
+        return "neutral"
+    direction = band.get("direction", "lower_is_better")
+    warn, bad = band.get("warn"), band.get("bad")
+    if direction == "higher_is_better":
+        if isinstance(bad, (int, float)) and value < bad:
+            return "bad"
+        if isinstance(warn, (int, float)) and value < warn:
+            return "warn"
+        return "good"
+    if isinstance(bad, (int, float)) and value > bad:
+        return "bad"
+    if isinstance(warn, (int, float)) and value > warn:
+        return "warn"
+    return "good"
+
+
+def _human_wait_s(store: Store, demand_id: str):
+    """Human wait: from the document version the operator decided on being saved, to that decision."""
+    c = store.conn
+    human_wait = None
+    for dec in c.execute("SELECT gate, doc_version, created_at FROM decisions WHERE demand_id=? AND by_proxy=0",
+                         (demand_id,)).fetchall():
+        doc = c.execute("SELECT created_at FROM documents WHERE demand_id=? AND kind=? AND version=?",
+                        (demand_id, dec["gate"], dec["doc_version"])).fetchone()
+        if doc is not None:
+            human_wait = (human_wait or 0.0) + max(0.0, dec["created_at"] - doc[0])
+    return human_wait
+
+
+def _exclusion_info(store: Store, demand_row) -> list:
+    """Reasons a demand is excluded from metrics: is_kit_cycle and the configurable denylist (#107)."""
+    reasons: list = []
+    if demand_row["is_kit_cycle"]:
+        reasons.append("is_kit_cycle")
+    proj = store.conn.execute("SELECT id, name, root FROM projects WHERE id=?",
+                              (demand_row["project_id"],)).fetchone()
+    tokens = get_metrics_denylist(store)
+    if proj is not None:
+        for token in tokens:
+            if token == demand_row["id"]:
+                reasons.append(f"denylist:demand:{token}")
+            elif token == proj["id"]:
+                reasons.append(f"denylist:project_id:{token}")
+            elif token == proj["root"]:
+                reasons.append(f"denylist:project_root:{token}")
+            elif token == proj["name"]:
+                reasons.append(f"denylist:project_name:{token}")
+    elif demand_row["id"] in tokens:
+        reasons.append(f"denylist:demand:{demand_row['id']}")
+    return reasons
+
+
+def _scope_demands(store: Store, project_id: str):
+    """Non-excluded demands of a project (is_kit_cycle and denylist filtered out)."""
+    rows = store.conn.execute(
+        "SELECT id, title, project_id, created_at, closed_at, status, phase, is_kit_cycle "
+        "FROM demands WHERE project_id=? ORDER BY created_at, id", (project_id,)).fetchall()
+    return [r for r in rows if not _exclusion_info(store, r)]
+
+
+def _evidence_json_rows(store: Store, demand_id: str, kind: str) -> list:
+    out = []
+    for r in store.conn.execute("SELECT data FROM evidence WHERE demand_id=? AND kind=? ORDER BY created_at, id",
+                                (demand_id, kind)).fetchall():
+        try:
+            raw = zlib.decompress(r["data"]).decode("utf-8")
+            out.append(json.loads(raw))
+        except (ValueError, UnicodeDecodeError, zlib.error):
+            continue
+    return out
+
+
+def _extract_predicted_set(items: list) -> set:
+    tokens: set = set()
+    for obj in items:
+        if isinstance(obj, list):
+            vals = obj
+        elif isinstance(obj, dict):
+            vals = obj.get("repos") if isinstance(obj.get("repos"), list) else obj.get("files")
+        else:
+            vals = None
+        if isinstance(vals, list):
+            tokens.update(str(v).strip() for v in vals if isinstance(v, str) and v.strip())
+    return tokens
+
+
+def _empty_metrics(reasons: list, bands: dict) -> dict:
+    missing = "demanda excluída das métricas: " + ", ".join(reasons)
+    def _e(eid, label, unit="s"):
+        return {"id": eid, "label": label, "value": None, "unit": unit, "status": "missing",
+                "missing": missing, "band": bands.get(eid), "band_status": "neutral"}
+    return {
+        "excluded": True,
+        "excluded_reasons": reasons,
+        "bands": bands,
+        "dora": [
+            _e("lead_time_p50_s", "Tempo de entrega (lead time p50)"),
+            _e("delivery_frequency_per_week", "Frequência de entrega (por semana)", "entregas/semana"),
+            _e("change_failure_rate", "Taxa de falha em mudança", "razão"),
+            _e("failed_recovery_time_p50_s", "Tempo de recuperação de falha (p50)"),
+            {"id": "production_deploys_incidents", "label": "Deploys em produção e incidentes",
+             "value": None, "unit": "", "status": "missing", "missing": missing,
+             "band": None, "band_status": "neutral"},
+        ],
+        "space": [
+            {"id": "satisfaction", "label": "Satisfação e bem-estar", "value": None, "status": "missing",
+             "missing": missing, "details": {}},
+            {"id": "performance", "label": "Desempenho", "value": None, "status": "missing",
+             "missing": missing, "details": {}},
+            {"id": "activity", "label": "Atividade", "value": None, "status": "missing",
+             "missing": missing, "details": {}},
+            {"id": "communication", "label": "Comunicação e colaboração", "value": None, "status": "missing",
+             "missing": missing, "details": {}},
+            {"id": "efficiency", "label": "Eficiência e fluxo", "value": None, "status": "missing",
+             "missing": missing, "details": {}},
+        ],
+        "percentiles": {"phase": {}, "agent": {}},
+        "trend": {"daily": [], "last_7d": None, "previous_7d": None, "missing": missing},
+        "autonomy": {"operator_messages": None, "operator_interventions": None, "operator_decisions": None,
+                     "operator_transitions": None, "operator_card_actions": None, "total_touches": None,
+                     "avg_response_s": None, "touches_per_done_card": None, "missing": missing},
+        "glossary": list(GLOSSARY),
+        "estimate_vs_actual": {"classes": {}, "targets_s": {}, "missing": missing},
+        "scout_vs_diff": {"available": False, "predicted": [], "actual": [], "matched": [],
+                          "missing_in_actual": [], "unexpected": [], "precision": None, "recall": None,
+                          "missing": missing},
+        "lead_tail": {"p95_s": None, "band": None, "band_status": "neutral", "out_of_band": False,
+                      "drivers": [], "narrative": [], "missing": missing},
+    }
+
+
+def _card_bounce_recovery(store: Store, demand_ids: list) -> tuple:
+    """Count card bounces (qa/security→dev) and compute recovery durations in seconds."""
+    if not demand_ids:
+        return 0, []
+    placeholders = ",".join("?" * len(demand_ids))
+    rows = store.conn.execute(
+        f"SELECT card_id, from_state, to_state, created_at FROM transitions "
+        f"WHERE demand_id IN ({placeholders}) AND card_id IS NOT NULL ORDER BY card_id, id",
+        demand_ids).fetchall()
+    by_card: dict = defaultdict(list)
+    for r in rows:
+        by_card[r["card_id"]].append(r)
+    bounces = 0
+    recoveries: list = []
+    for trs in by_card.values():
+        for i, r in enumerate(trs):
+            if r["to_state"] != "dev" or r["from_state"] not in ("qa", "security"):
+                continue
+            bounces += 1
+            for nxt in trs[i + 1:]:
+                if nxt["from_state"] == "dev" and nxt["to_state"] in ("security", "qa", "validation", "done"):
+                    recoveries.append(max(0.0, nxt["created_at"] - r["created_at"]))
+                    break
+    return bounces, recoveries
+
+
+def compute_metrics(store: Store, demand_id: str) -> dict:
+    """Compute adapted DORA/SPACE/percentiles/trend/autonomy/estimate/scout/lead-tail from the DB.
+
+    Zero model estimation: every number comes from SQLite; missing instrumentation renders as '—'.
+    """
+    c = store.conn
+    bands = get_expectation_bands(store)
+    d = c.execute("SELECT * FROM demands WHERE id=?", (demand_id,)).fetchone()
+    if d is None:
+        return _empty_metrics(["demanda inexistente"], bands)
+    reasons = _exclusion_info(store, d)
+    if reasons:
+        return _empty_metrics(reasons, bands)
+
+    project_id = d["project_id"]
+    scope = _scope_demands(store, project_id)
+    scope_ids = [r["id"] for r in scope]
+    placeholders = ",".join("?" * len(scope_ids)) if scope_ids else "''"
+
+    # ---- #94 percentiles: phase durations and per-agent completed card cycle time (project scope) ----
+    phase_vals: dict = defaultdict(list)
+    for dem in scope:
+        rows = c.execute("SELECT from_state, to_state, created_at FROM transitions "
+                         "WHERE demand_id=? AND card_id IS NULL ORDER BY id", (dem["id"],)).fetchall()
+        for a, b in zip(rows, rows[1:]):
+            phase_vals[a["to_state"]].append(max(0.0, b["created_at"] - a["created_at"]))
+    phase_pct = {phase: _percentiles_for(vals) for phase, vals in sorted(phase_vals.items()) if vals}
+
+    agent_vals: dict = defaultdict(list)
+    if scope_ids:
+        cards = c.execute(
+            f"SELECT id, assignee, created_at FROM cards WHERE demand_id IN ({placeholders}) "
+            f"AND level!='epic' AND assignee IS NOT NULL", scope_ids).fetchall()
+        done_rows = c.execute(
+            f"SELECT card_id, min(created_at) done_at FROM transitions WHERE demand_id IN ({placeholders}) "
+            f"AND card_id IS NOT NULL AND to_state='done' GROUP BY card_id", scope_ids).fetchall()
+        done_at = {r["card_id"]: r["done_at"] for r in done_rows}
+        for card in cards:
+            if card["id"] in done_at and done_at[card["id"]] is not None:
+                agent_vals[card["assignee"]].append(max(0.0, done_at[card["id"]] - card["created_at"]))
+    agent_pct = {ag: _percentiles_for(vals) for ag, vals in sorted(agent_vals.items()) if vals}
+
+    # ---- #91 DORA adapted (5 metrics, production marked out of reach, never zero) ----
+    closed = [r for r in scope if r["closed_at"] is not None]
+    lead_times = [max(0.0, r["closed_at"] - r["created_at"]) for r in closed]
+    lead_p50 = _percentile(lead_times, 50)
+    lead_p95 = _percentile(lead_times, 95)
+    if lead_times:
+        span = max(r["closed_at"] for r in closed) - min(r["created_at"] for r in scope)
+        weeks = max(1.0, span / (7 * 86400.0))
+        delivery_freq = len(closed) / weeks
+        delivery_missing = None
+    else:
+        delivery_freq = None
+        delivery_missing = "sem demandas concluídas (pronta para merge) com closed_at registrado"
+
+    bounces, recoveries = _card_bounce_recovery(store, scope_ids)
+    if scope_ids:
+        denom = c.execute(
+            f"SELECT count(DISTINCT card_id) FROM transitions WHERE demand_id IN ({placeholders}) "
+            f"AND card_id IS NOT NULL AND to_state IN ('validation','done')", scope_ids).fetchone()[0]
+    else:
+        denom = 0
+    cfr = (bounces / denom) if denom else None
+    cfr_missing = None if denom else "nenhum card alcançou validação ou concluído no banco"
+    rec_p50 = _percentile(recoveries, 50)
+    if rec_p50 is not None:
+        rec_missing = None
+    elif bounces:
+        rec_missing = "retornos para dev sem transição posterior de reentrada registrada"
+    else:
+        rec_missing = "sem retornos de QA/segurança para dev registrados"
+
+    def dora_entry(eid, label, value, unit, missing, is_out_of_reach=False):
+        status = "out_of_reach" if is_out_of_reach else ("ok" if value is not None else "missing")
+        return {"id": eid, "label": label, "value": value, "unit": unit, "status": status,
+                "missing": missing if value is None else None, "band": bands.get(eid),
+                "band_status": _band_status(value, bands.get(eid))}
+    dora = [
+        dora_entry("lead_time_p50_s", "Tempo de entrega (lead time p50)", lead_p50, "s",
+                   None if lead_p50 is not None else "sem demandas concluídas (pronta para merge) com created_at/closed_at"),
+        dora_entry("delivery_frequency_per_week", "Frequência de entrega (por semana)", delivery_freq,
+                   "entregas/semana", delivery_missing),
+        dora_entry("change_failure_rate", "Taxa de falha em mudança", cfr, "razão", cfr_missing),
+        dora_entry("failed_recovery_time_p50_s", "Tempo de recuperação de falha (p50)", rec_p50, "s", rec_missing),
+        dora_entry("production_deploys_incidents", "Deploys em produção e incidentes", None, "",
+                   "produção fora do alcance do kit (o fluxo termina em pronta para merge); "
+                   "requer instrumentação de deploy e incidentes", is_out_of_reach=True),
+    ]
+
+    # ---- #93 SPACE adapted ----
+    fpy_scope = None
+    if scope_ids:
+        reached_ids = {r[0] for r in c.execute(
+            f"SELECT DISTINCT card_id FROM transitions WHERE demand_id IN ({placeholders}) "
+            f"AND card_id IS NOT NULL AND to_state='validation'", scope_ids).fetchall()}
+        bounced_ids = {r[0] for r in c.execute(
+            f"SELECT DISTINCT card_id FROM transitions WHERE demand_id IN ({placeholders}) "
+            f"AND card_id IS NOT NULL AND from_state='qa' AND to_state='dev'", scope_ids).fetchall()}
+        fpy_scope = (len(reached_ids - bounced_ids) / len(reached_ids)) if reached_ids else None
+    claim_counts = {}
+    if scope_ids:
+        for r in c.execute(f"SELECT coalesce(verdict,'unchecked') v, count(*) n FROM claims "
+                           f"WHERE demand_id IN ({placeholders}) GROUP BY v", scope_ids).fetchall():
+            claim_counts[r["v"]] = r["n"]
+    checked_claims = sum(v for k, v in claim_counts.items() if k != "unchecked")
+    verified_rate = (claim_counts.get("verified", 0) / checked_claims) if checked_claims else None
+    done_cards = c.execute(
+        f"SELECT count(*) FROM cards WHERE demand_id IN ({placeholders}) AND level!='epic' "
+        f"AND column_name='done'", scope_ids).fetchone()[0] if scope_ids else 0
+    perf_details = {"fpy": fpy_scope, "verified_claim_rate": verified_rate, "done_cards": done_cards,
+                    "verified_claims": claim_counts.get("verified", 0)}
+    perf_available = fpy_scope is not None or verified_rate is not None or done_cards > 0
+
+    runs_row = c.execute(
+        f"SELECT count(*) n, coalesce(sum(input_tokens),0)+coalesce(sum(output_tokens),0) tokens, "
+        f"sum(CASE WHEN status='operational_failure' THEN 1 ELSE 0 END) op_fail, "
+        f"count(duration_ms) dur_n, avg(duration_ms) dur_avg FROM runs "
+        f"WHERE demand_id IN ({placeholders})", scope_ids).fetchone() if scope_ids else None
+    ev_count = c.execute(
+        f"SELECT count(*) FROM evidence WHERE demand_id IN ({placeholders})", scope_ids).fetchone()[0] if scope_ids else 0
+    tr_count = c.execute(
+        f"SELECT count(*) FROM transitions WHERE demand_id IN ({placeholders}) AND card_id IS NOT NULL",
+        scope_ids).fetchone()[0] if scope_ids else 0
+    runs_n = runs_row["n"] if runs_row else 0
+    tokens_total = runs_row["tokens"] if runs_row else 0
+    activity_available = runs_n > 0 or ev_count > 0 or tr_count > 0
+    activity_details = {"runs": runs_n, "evidence": ev_count, "card_transitions": tr_count,
+                        "tokens_input_output": tokens_total}
+
+    msg_n = c.execute(
+        f"SELECT count(*) FROM messages WHERE demand_id IN ({placeholders}) AND author!='operator' "
+        f"AND kind IN ('message','consult','handoff')", scope_ids).fetchone()[0] if scope_ids else 0
+    handoff_n = c.execute(
+        f"SELECT count(*) FROM messages WHERE demand_id IN ({placeholders}) AND kind='handoff'",
+        scope_ids).fetchone()[0] if scope_ids else 0
+    claims_n = c.execute(
+        f"SELECT count(*) FROM claims WHERE demand_id IN ({placeholders})", scope_ids).fetchone()[0] if scope_ids else 0
+    comm_available = msg_n > 0 or handoff_n > 0 or claims_n > 0
+    comm_details = {"messages": msg_n, "handoffs": handoff_n, "claims": claims_n}
+
+    run_durations = []
+    if scope_ids:
+        run_durations = [r[0] / 1000.0 for r in c.execute(
+            f"SELECT duration_ms FROM runs WHERE demand_id IN ({placeholders}) "
+            f"AND duration_ms IS NOT NULL", scope_ids).fetchall()]
+    rework_total = bounces
+    rework_per_done = (rework_total / done_cards) if done_cards else None
+    op_fail_n = runs_row["op_fail"] if runs_row and runs_row["op_fail"] is not None else None
+    op_fail_rate = (op_fail_n / runs_n) if (runs_n and op_fail_n is not None) else None
+    efficiency_details = {"median_run_duration_s": _percentile(run_durations, 50),
+                          "rework_per_done_card": rework_per_done,
+                          "operational_failure_rate": op_fail_rate,
+                          "rework_events": rework_total}
+    eff_available = bool(run_durations) or rework_per_done is not None or op_fail_rate is not None
+
+    def space_entry(eid, label, details, available, missing):
+        return {"id": eid, "label": label, "value": details if available else None,
+                "status": "ok" if available else "missing", "missing": None if available else missing,
+                "details": details}
+    space = [
+        space_entry("satisfaction", "Satisfação e bem-estar", {}, False,
+                    "bem-estar/satisfação não instrumentado no banco (sem pesquisa ou feedback de agentes)"),
+        space_entry("performance", "Desempenho", perf_details, perf_available,
+                    "sem FPY, claims verificadas ou cards concluídos registrados"),
+        space_entry("activity", "Atividade", activity_details, activity_available,
+                    "sem execuções (runs), evidências ou transições de cards registradas"),
+        space_entry("communication", "Comunicação e colaboração", comm_details, comm_available,
+                    "sem mensagens, handoffs ou claims registrados"),
+        space_entry("efficiency", "Eficiência e fluxo", efficiency_details, eff_available,
+                    "sem duração de execução (runs.duration_ms), retrabalho ou cards concluídos"),
+    ]
+
+    # ---- #99 daily / 7d trend (calendar days UTC) ----
+    now_ts = time.time()
+    today = datetime.datetime.fromtimestamp(now_ts, datetime.timezone.utc).date()
+    day_starts = [datetime.datetime.combine(today - datetime.timedelta(days=i),
+                                            datetime.time.min, tzinfo=datetime.timezone.utc).timestamp()
+                  for i in range(6, -1, -1)]
+    trend_missing = None if scope_ids else "sem demandas no projeto para a série temporal"
+    daily = []
+    for idx, start in enumerate(day_starts):
+        end = day_starts[idx + 1] if idx + 1 < len(day_starts) else start + 86400
+        deliveries = sum(1 for r in closed if r["closed_at"] is not None and start <= r["closed_at"] < end)
+        rework_day = 0
+        if scope_ids:
+            rework_day = c.execute(
+                f"SELECT count(*) FROM transitions WHERE demand_id IN ({placeholders}) AND card_id IS NOT NULL "
+                f"AND ((from_state='qa' AND to_state='dev') OR (from_state='security' AND to_state='dev')) "
+                f"AND created_at>=? AND created_at<?", [*scope_ids, start, end]).fetchone()[0]
+        daily.append({"date": datetime.datetime.fromtimestamp(start, datetime.timezone.utc).date().isoformat(),
+                      "deliveries": deliveries, "rework": rework_day})
+    window_start = day_starts[0]
+    prev_start = window_start - 7 * 86400
+    def _window_summary(start, end):
+        deliveries = sum(1 for r in closed if r["closed_at"] is not None and start <= r["closed_at"] < end)
+        if scope_ids:
+            rework_cnt = c.execute(
+                f"SELECT count(*) FROM transitions WHERE demand_id IN ({placeholders}) AND card_id IS NOT NULL "
+                f"AND ((from_state='qa' AND to_state='dev') OR (from_state='security' AND to_state='dev')) "
+                f"AND created_at>=? AND created_at<?", [*scope_ids, start, end]).fetchone()[0]
+        else:
+            rework_cnt = 0
+        cycles = [max(0.0, r["closed_at"] - r["created_at"]) for r in closed
+                  if r["closed_at"] is not None and start <= r["closed_at"] < end]
+        return {"deliveries": deliveries, "rework": rework_cnt,
+                "median_cycle_s": _percentile(cycles, 50), "n_closed": len(cycles)}
+    trend = {
+        "daily": daily,
+        "last_7d": None if trend_missing else _window_summary(window_start, now_ts + 1),
+        "previous_7d": None if trend_missing else _window_summary(prev_start, window_start),
+        "missing": trend_missing,
+    }
+
+    # ---- #101 autonomy: operator touches/interventions ----
+    op_msgs = c.execute(
+        "SELECT count(*) FROM messages WHERE demand_id=? AND (author='operator' OR kind='operator')",
+        (demand_id,)).fetchone()[0]
+    op_interventions = c.execute(
+        "SELECT count(*) FROM messages WHERE demand_id=? AND (author='operator' OR kind='intervention')",
+        (demand_id,)).fetchone()[0]
+    op_decisions = c.execute(
+        "SELECT count(*) FROM decisions WHERE demand_id=? AND actor='operator'", (demand_id,)).fetchone()[0]
+    op_transitions = c.execute(
+        "SELECT count(*) FROM transitions WHERE demand_id=? AND actor='operator'", (demand_id,)).fetchone()[0]
+    op_audits = c.execute(
+        "SELECT count(*) FROM card_audits WHERE demand_id=? AND actor='operator'", (demand_id,)).fetchone()[0]
+    total_touches = op_msgs + op_decisions + op_transitions + op_audits
+    human_wait = _human_wait_s(store, demand_id)
+    avg_response = (human_wait / op_decisions) if (op_decisions and human_wait is not None) else None
+    done_here = c.execute(
+        "SELECT count(*) FROM cards WHERE demand_id=? AND level!='epic' AND column_name='done'",
+        (demand_id,)).fetchone()[0]
+    touches_per_done = (total_touches / done_here) if done_here else None
+    autonomy = {
+        "operator_messages": op_msgs,
+        "operator_interventions": op_interventions,
+        "operator_decisions": op_decisions,
+        "operator_transitions": op_transitions,
+        "operator_card_actions": op_audits,
+        "total_touches": total_touches,
+        "avg_response_s": avg_response,
+        "avg_response_missing": None if avg_response is not None else
+        "sem decisões do operador com documento versionado para medir tempo de resposta",
+        "touches_per_done_card": touches_per_done,
+        "touches_per_done_missing": None if touches_per_done is not None else "sem cards concluídos",
+        "band": bands.get("touches_per_done_card"),
+        "band_status": _band_status(touches_per_done, bands.get("touches_per_done_card")),
+    }
+
+    # ---- #97 estimate (complexity P/M/G) vs actual ----
+    targets = get_estimate_targets(store)
+    est_classes: dict = {}
+    cards_here = c.execute(
+        "SELECT id, complexity, created_at FROM cards WHERE demand_id=? AND level='task' "
+        "AND complexity IS NOT NULL", (demand_id,)).fetchall()
+    for card in cards_here:
+        row = c.execute("SELECT min(created_at) FROM transitions WHERE demand_id=? AND card_id=? AND to_state='done'",
+                        (demand_id, card["id"])).fetchone()
+        if row is None or row[0] is None:
+            continue
+        actual = max(0.0, row[0] - card["created_at"])
+        cls = card["complexity"]
+        if cls not in est_classes:
+            est_classes[cls] = {"actual": []}
+        est_classes[cls]["actual"].append(actual)
+    estimate_out: dict = {}
+    for cls, data in sorted(est_classes.items()):
+        vals = data["actual"]
+        median = _percentile(vals, 50)
+        target = targets.get(cls)
+        ratio = (median / target) if (median is not None and target) else None
+        if ratio is None:
+            verdict = "neutral"
+        elif ratio <= 1.0:
+            verdict = "good"
+        elif ratio <= 2.0:
+            verdict = "warn"
+        else:
+            verdict = "bad"
+        estimate_out[cls] = {"n": len(vals), "median_actual_s": median, "target_s": target,
+                             "ratio": ratio, "delta_s": (median - target) if (median is not None and target) else None,
+                             "verdict": verdict}
+    estimate_missing = None if estimate_out else (
+        "sem cards concluídos com complexidade (estimativa P/M/G) e transição para done; "
+        "estimativa explícita de duração não existe no schema")
+    estimate_vs_actual = {"classes": estimate_out, "targets_s": targets, "missing": estimate_missing}
+
+    # ---- #98 scout forecast vs real diff (structured evidence in the DB) ----
+    predicted = _extract_predicted_set(_evidence_json_rows(store, demand_id, "scout_forecast"))
+    actual = _extract_predicted_set(_evidence_json_rows(store, demand_id, "diff_stat"))
+    if predicted and actual:
+        matched = sorted(predicted & actual)
+        missing_actual = sorted(predicted - actual)
+        unexpected = sorted(actual - predicted)
+        scout_missing = None
+        available = True
+    else:
+        matched, missing_actual, unexpected = [], [], []
+        parts = []
+        if not predicted:
+            parts.append("scout_forecast (previsto pelo scout)")
+        if not actual:
+            parts.append("diff_stat (diff real)")
+        scout_missing = "instrumentação ausente no banco: sem evidência " + " e ".join(parts)
+        available = False
+    scout_vs_diff = {
+        "available": available,
+        "predicted": sorted(predicted),
+        "actual": sorted(actual),
+        "matched": matched,
+        "missing_in_actual": missing_actual,
+        "unexpected": unexpected,
+        "precision": (len(matched) / len(actual)) if (available and actual) else None,
+        "recall": (len(matched) / len(predicted)) if (available and predicted) else None,
+        "missing": scout_missing,
+    }
+
+    # ---- #112 lead tail diagnosis (forensic annex for p95 outside band) ----
+    lead_band = bands.get("lead_time_p95_s")
+    lead_status = _band_status(lead_p95, lead_band)
+    out_of_band = lead_status in ("warn", "bad")
+    drivers = []
+    narrative = []
+    lead_missing = None if lead_times else "sem demandas concluídas com closed_at para calcular p95"
+    if lead_times:
+        for dem in closed:
+            cycle = max(0.0, dem["closed_at"] - dem["created_at"])
+            if lead_p95 is not None and cycle >= lead_p95:
+                hw = _human_wait_s(store, dem["id"])
+                rew = c.execute(
+                    "SELECT count(*) FROM transitions WHERE demand_id=? AND card_id IS NOT NULL AND "
+                    "((from_state='qa' AND to_state='dev') OR (from_state='security' AND to_state='dev'))",
+                    (dem["id"],)).fetchone()[0]
+                phase_rows = c.execute(
+                    "SELECT to_state, created_at FROM transitions WHERE demand_id=? AND card_id IS NULL ORDER BY id",
+                    (dem["id"],)).fetchall()
+                slowest_phase, slowest_s = None, None
+                for a, b in zip(phase_rows, phase_rows[1:]):
+                    dur = max(0.0, b["created_at"] - a["created_at"])
+                    if slowest_s is None or dur > slowest_s:
+                        slowest_phase, slowest_s = a["to_state"], dur
+                drivers.append({"demand_id": dem["id"], "title": dem["title"], "cycle_s": cycle,
+                                "human_wait_s": hw, "rework": rew, "slowest_phase": slowest_phase,
+                                "slowest_phase_s": slowest_s})
+        drivers.sort(key=lambda x: x["cycle_s"], reverse=True)
+        drivers = drivers[:5]
+        narrative.append(
+            f"p95 de lead time = {_fmt(lead_p95)} s (faixa configurada: atenção até "
+            f"{_fmt(lead_band.get('warn') if lead_band else None)} s, ruim acima de "
+            f"{_fmt(lead_band.get('bad') if lead_band else None)} s); veredito: {lead_status}.")
+        if out_of_band:
+            narrative.append("p95 fora da faixa: anexo forense das demandas no topo da cauda.")
+        else:
+            narrative.append("p95 dentro da faixa configurada.")
+        for drv in drivers:
+            narrative.append(
+                f"Demanda {drv['demand_id']} ({drv['title'] or DASH}): ciclo {_fmt(drv['cycle_s'])} s; "
+                f"espera humana {_fmt(drv['human_wait_s'])} s; retrabalho {drv['rework']}; "
+                f"fase mais lenta {PHASE_LABELS.get(drv['slowest_phase'], drv['slowest_phase'] or DASH)} "
+                f"({_fmt(drv['slowest_phase_s'])} s).")
+    else:
+        narrative.append("Sem demandas concluídas registradas; instrumentação ausente: closed_at em demands.")
+    lead_tail = {"p95_s": lead_p95, "band": lead_band, "band_status": lead_status,
+                 "out_of_band": out_of_band, "drivers": drivers,
+                 "narrative": narrative, "missing": lead_missing}
+
+    return {
+        "excluded": False,
+        "excluded_reasons": [],
+        "bands": bands,
+        "dora": dora,
+        "space": space,
+        "percentiles": {"phase": phase_pct, "agent": agent_pct},
+        "trend": trend,
+        "autonomy": autonomy,
+        "glossary": list(GLOSSARY),
+        "estimate_vs_actual": estimate_vs_actual,
+        "scout_vs_diff": scout_vs_diff,
+        "lead_tail": lead_tail,
+    }
+
+
 def compute(store: Store, demand_id: str) -> dict:
     c = store.conn
     d = c.execute("SELECT * FROM demands WHERE id=?", (demand_id,)).fetchone()
@@ -67,14 +790,7 @@ def compute(store: Store, demand_id: str) -> dict:
     for a, b in zip(phase_rows, phase_rows[1:]):
         durations[a["to_state"]] = durations.get(a["to_state"], 0.0) + (b["created_at"] - a["created_at"])
 
-    # Human wait: from the document version the operator decided on being saved, to that decision.
-    human_wait = None
-    for dec in c.execute("SELECT gate, doc_version, created_at FROM decisions WHERE demand_id=? AND by_proxy=0",
-                         (demand_id,)).fetchall():
-        doc = c.execute("SELECT created_at FROM documents WHERE demand_id=? AND kind=? AND version=?",
-                        (demand_id, dec["gate"], dec["doc_version"])).fetchone()
-        if doc is not None:
-            human_wait = (human_wait or 0.0) + max(0.0, dec["created_at"] - doc[0])
+    human_wait = _human_wait_s(store, demand_id)
 
     card_tr = c.execute("SELECT card_id, from_state, to_state FROM transitions WHERE demand_id=? AND card_id IS NOT NULL",
                         (demand_id,)).fetchall()
@@ -99,6 +815,7 @@ def compute(store: Store, demand_id: str) -> dict:
     fails = {r["status"]: r["n"] for r in c.execute(
         "SELECT status, count(*) n FROM runs WHERE demand_id=? GROUP BY status", (demand_id,))}
     proxy = c.execute("SELECT count(*) FROM decisions WHERE demand_id=? AND by_proxy=1", (demand_id,)).fetchone()[0]
+    metrics = compute_metrics(store, demand_id)
     return {
         "demand": {"id": demand_id, "title": d["title"] if d else None, "track": d["track"] if d else None,
                    "status": d["status"] if d else None},
@@ -113,6 +830,9 @@ def compute(store: Store, demand_id: str) -> dict:
         "quality_failures": dev_qa + sec_ret,  # rework: cards sent back to dev by QA or security
         "by_proxy_decisions": proxy,
         "learning": _latest_learning(store, demand_id),
+        "metrics": metrics,
+        "excluded_from_metrics": metrics["excluded"],
+        "excluded_reasons": metrics["excluded_reasons"],
     }
 
 
@@ -550,6 +1270,7 @@ def render_markdown(data: dict) -> str:
         out.append(f"| {agent} | {v['calls']} | {_fmt(v['input'])} | {_fmt(v['output'])} | {_fmt(v['cache_read'])} | {_fmt(v['cache_write'])} |")
     if not data["tokens"]:
         out.append(f"| {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
+    out += _metrics_markdown(data.get("metrics") or {})
     learning = data.get("learning") or {}
     out += ["", "## Learning opportunities", ""]
     for key, _, en in LEARNING_SECTIONS:
@@ -577,6 +1298,366 @@ def _label(mapping: dict, value) -> str:
 
 def _fmt_html(value) -> str:
     return _esc(_fmt(value))
+
+
+def _status_badge(status: str) -> str:
+    labels = {"good": ("bom", "badge-ok"), "warn": ("atenção", "badge-warn"),
+              "bad": ("ruim", "badge-bad"), "neutral": ("—", "badge-neutral"),
+              "missing": ("sem dados", "badge-neutral"), "out_of_reach": ("fora do alcance", "badge-neutral")}
+    text, cls = labels.get(status, (DASH, "badge-neutral"))
+    return f'<span class="badge {cls}">{_esc(text)}</span>'
+
+
+def _fmt_metric_value(value, unit: str = "") -> str:
+    if value is None:
+        return DASH
+    txt = _fmt(value)
+    if unit:
+        return f"{txt} {unit}"
+    return txt
+
+
+def _glossary_tooltip_map(glossary: list) -> dict:
+    return {item["key"]: item.get("tooltip") or item.get("formula") or item["term"] for item in glossary}
+
+
+def _metrics_markdown(m: dict) -> list:
+    """pt-BR Markdown block with the adapted metrics (values from the DB, — when missing)."""
+    out: list = []
+    if not m:
+        return out
+    if m.get("excluded"):
+        out += ["", "## Métricas", "", f"- Demanda excluída das métricas: {', '.join(m.get('excluded_reasons') or [])}"]
+    out += ["", "## DORA adaptado (5 métricas)", "", "| Métrica | Valor | Status | Falta instrumentar |", "|---|---|---|---|"]
+    for e in m.get("dora") or []:
+        val = _fmt_metric_value(e.get("value"), e.get("unit") or "")
+        out.append(f"| {e.get('label')} | {val} | {e.get('band_status') or e.get('status')} | {e.get('missing') or ''} |")
+    out += ["", "## SPACE adaptado", "", "| Dimensão | Valor | Falta instrumentar |", "|---|---|---|"]
+    for e in m.get("space") or []:
+        if e.get("status") == "ok" and isinstance(e.get("value"), dict):
+            val = "; ".join(f"{k}={_fmt(v)}" for k, v in e["value"].items())
+        else:
+            val = DASH
+        out.append(f"| {e.get('label')} | {val} | {e.get('missing') or ''} |")
+    out += ["", "## Percentis de tempo de ciclo (p50/p80/p90/p95)", ""]
+    pct = m.get("percentiles") or {}
+    for scope_name, scope_key in (("Fase", "phase"), ("Agente", "agent")):
+        out += [f"### {scope_name}", "", "| Nome | n | p50 | p80 | p90 | p95 |", "|---|---|---|---|---|---|"]
+        rows = pct.get(scope_key) or {}
+        if rows:
+            for name, v in rows.items():
+                label = PHASE_LABELS.get(name, name) if scope_key == "phase" else name
+                out.append(f"| {label} | {v['n']} | {_fmt(v['p50'])} | {_fmt(v['p80'])} | {_fmt(v['p90'])} | {_fmt(v['p95'])} |")
+        else:
+            out.append(f"| {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
+        out.append("")
+    trend = m.get("trend") or {}
+    out += ["## Tendência diária e 7 dias", ""]
+    if trend.get("missing"):
+        out.append(f"- {trend['missing']}")
+    else:
+        out += ["| Data (UTC) | Entregas | Retrabalho |", "|---|---|---|"]
+        for day in trend.get("daily") or []:
+            out.append(f"| {day['date']} | {day['deliveries']} | {day['rework']} |")
+        for label, key in (("Últimos 7 dias", "last_7d"), ("7 dias anteriores", "previous_7d")):
+            w = trend.get(key) or {}
+            out.append(f"- {label}: entregas={w.get('deliveries', DASH)}, retrabalho={w.get('rework', DASH)}, "
+                       f"mediana de ciclo={_fmt(w.get('median_cycle_s'))} s")
+    aut = m.get("autonomy") or {}
+    out += ["", "## Autonomia do operador", "",
+            f"- Toques totais: {_fmt(aut.get('total_touches'))} (mensagens={_fmt(aut.get('operator_messages'))}, "
+            f"intervenções={_fmt(aut.get('operator_interventions'))}, decisões={_fmt(aut.get('operator_decisions'))}, "
+            f"transições={_fmt(aut.get('operator_transitions'))}, card_audits={_fmt(aut.get('operator_card_actions'))})",
+            f"- Tempo médio de resposta (s): {_fmt(aut.get('avg_response_s'))}",
+            f"- Toques por card concluído: {_fmt(aut.get('touches_per_done_card'))}"]
+    est = m.get("estimate_vs_actual") or {}
+    out += ["", "## Estimativa x realizado", ""]
+    if est.get("missing"):
+        out.append(f"- {est['missing']}")
+    else:
+        out += ["| Classe | n | Mediana real (s) | Meta (s) | Razão | Veredito |", "|---|---|---|---|---|---|"]
+        for cls, v in (est.get("classes") or {}).items():
+            out.append(f"| {cls} | {v['n']} | {_fmt(v['median_actual_s'])} | {_fmt(v['target_s'])} | "
+                       f"{_fmt(v['ratio'])} | {v['verdict']} |")
+    sc = m.get("scout_vs_diff") or {}
+    out += ["", "## Previsto pelo scout x diff real", ""]
+    if not sc.get("available"):
+        out.append(f"- {sc.get('missing') or DASH}")
+    else:
+        out += [f"- Precisão: {_fmt(sc.get('precision'))} · Recall: {_fmt(sc.get('recall'))}",
+                f"- Casados: {', '.join(sc.get('matched') or []) or DASH}",
+                f"- Previstos ausentes no diff: {', '.join(sc.get('missing_in_actual') or []) or DASH}",
+                f"- Inesperados no diff: {', '.join(sc.get('unexpected') or []) or DASH}"]
+    lt = m.get("lead_tail") or {}
+    out += ["", "## Diagnóstico de cauda de lead time", ""]
+    if lt.get("missing"):
+        out.append(f"- {lt['missing']}")
+    for line in lt.get("narrative") or []:
+        out.append(f"- {line}")
+    out += ["", "## Glossário com fórmula", ""]
+    for item in m.get("glossary") or []:
+        out.append(f"- **{item['term']}**: {item['formula']}")
+    return out
+
+
+def _metrics_sections_html(m: dict) -> str:
+    """Render the new metric sections as self-contained HTML (escaped, pt-BR, no external deps)."""
+    if not m:
+        m = {}
+    glossary = m.get("glossary") or list(GLOSSARY)
+    tips = _glossary_tooltip_map(glossary)
+    sections: list = []
+
+    if m.get("excluded"):
+        reasons = _esc(", ".join(m.get("excluded_reasons") or []))
+        sections.append(f"""
+  <section class="card">
+    <h2>Métricas</h2>
+    <p class="notes">Demanda excluída das métricas: {reasons}. Números não entram nos agregados (denylist + is_kit_cycle).</p>
+  </section>""")
+
+    # DORA
+    dora_items = ""
+    for e in m.get("dora") or []:
+        val = _esc(_fmt_metric_value(e.get("value"), e.get("unit") or "")) if e.get("status") == "ok" else DASH
+        if e.get("status") == "out_of_reach":
+            val = DASH
+            extra = f' <small class="missing">{_esc(e.get("missing") or "")}</small>'
+            badge = _status_badge("out_of_reach")
+        elif e.get("status") == "missing":
+            extra = f' <small class="missing">{_esc(e.get("missing") or "")}</small>'
+            badge = _status_badge("missing")
+        else:
+            extra = ""
+            badge = _status_badge(e.get("band_status") or "neutral")
+        tip = _esc(tips.get(e.get("id"), e.get("label") or ""))
+        dora_items += (f'<li title="{tip}"><span>{_esc(e.get("label") or "")}</span>'
+                       f'<strong class="num">{val} {badge}</strong>{extra}</li>')
+    sections.append(f"""
+  <section class="card">
+    <h2>DORA adaptado (5 métricas)</h2>
+    <ul class="metrics">{dora_items or f'<li><span>{DASH}</span><strong class="num">{DASH}</strong></li>'}</ul>
+  </section>""")
+
+    # SPACE
+    space_rows = ""
+    for e in m.get("space") or []:
+        if e.get("status") == "ok" and isinstance(e.get("value"), dict):
+            val = "; ".join(f"{k}={_fmt_metric_value(v)}" if v is not None else f"{k}={DASH}"
+                            for k, v in e["value"].items())
+            missing = ""
+        else:
+            val = DASH
+            missing = e.get("missing") or ""
+        space_rows += (f'<tr title="{_esc(tips.get("space", ""))}"><td>{_esc(e.get("label") or "")}</td>'
+                       f'<td>{_esc(val)}</td><td class="missing">{_esc(missing) if missing else DASH}</td></tr>')
+    if not space_rows:
+        space_rows = f'<tr><td>{DASH}</td><td>{DASH}</td><td>{DASH}</td></tr>'
+    sections.append(f"""
+  <section class="card">
+    <h2>SPACE adaptado</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Dimensão</th><th>Valor</th><th>Falta instrumentar</th></tr></thead>
+        <tbody>{space_rows}</tbody>
+      </table>
+    </div>
+  </section>""")
+
+    # Percentiles
+    pct = m.get("percentiles") or {}
+    def pct_rows(scope_key: str) -> str:
+        rows = pct.get(scope_key) or {}
+        if not rows:
+            return f'<tr><td>{DASH}</td><td class="num">{DASH}</td><td class="num">{DASH}</td><td class="num">{DASH}</td><td class="num">{DASH}</td><td class="num">{DASH}</td></tr>'
+        html = ""
+        for name, v in rows.items():
+            label = PHASE_LABELS.get(name, name) if scope_key == "phase" else name
+            html += (f'<tr><td>{_esc(label)}</td><td class="num">{_esc(v.get("n"))}</td>'
+                     f'<td class="num">{_fmt_html(v.get("p50"))}</td><td class="num">{_fmt_html(v.get("p80"))}</td>'
+                     f'<td class="num">{_fmt_html(v.get("p90"))}</td><td class="num">{_fmt_html(v.get("p95"))}</td></tr>')
+        return html
+    sections.append(f"""
+  <section class="card">
+    <h2>Percentis de tempo de ciclo (p50/p80/p90/p95)</h2>
+    <h3 title="{_esc(tips.get('percentiles', ''))}">Por fase</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Fase</th><th class="num">n</th><th class="num">p50 (s)</th><th class="num">p80 (s)</th><th class="num">p90 (s)</th><th class="num">p95 (s)</th></tr></thead>
+        <tbody>{pct_rows("phase")}</tbody>
+      </table>
+    </div>
+    <h3>Por agente (cards concluídos)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Agente</th><th class="num">n</th><th class="num">p50 (s)</th><th class="num">p80 (s)</th><th class="num">p90 (s)</th><th class="num">p95 (s)</th></tr></thead>
+        <tbody>{pct_rows("agent")}</tbody>
+      </table>
+    </div>
+  </section>""")
+
+    # Trend
+    trend = m.get("trend") or {}
+    if trend.get("missing"):
+        trend_html = f'<p class="notes">{_esc(trend.get("missing"))}</p>'
+    else:
+        daily_rows = "".join(
+            f'<tr><td>{_esc(day.get("date"))}</td><td class="num">{_esc(day.get("deliveries"))}</td>'
+            f'<td class="num">{_esc(day.get("rework"))}</td></tr>'
+            for day in (trend.get("daily") or []))
+        if not daily_rows:
+            daily_rows = f'<tr><td>{DASH}</td><td class="num">{DASH}</td><td class="num">{DASH}</td></tr>'
+        windows = ""
+        for label, key in (("Últimos 7 dias", "last_7d"), ("7 dias anteriores", "previous_7d")):
+            w = trend.get(key) or {}
+            windows += (f'<li><span>{label}</span><strong class="num">entregas {_esc(w.get("deliveries", DASH))} · '
+                        f'retrabalho {_esc(w.get("rework", DASH))} · mediana {_fmt_html(w.get("median_cycle_s"))} s</strong></li>')
+        trend_html = f"""
+    <ul class="metrics">{windows}</ul>
+    <h3>Por dia (UTC)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Data</th><th class="num">Entregas</th><th class="num">Retrabalho</th></tr></thead>
+        <tbody>{daily_rows}</tbody>
+      </table>
+    </div>"""
+    sections.append(f"""
+  <section class="card">
+    <h2 title="{_esc(tips.get('trend', ''))}">Tendência diária e 7 dias</h2>
+    {trend_html}
+  </section>""")
+
+    # Autonomy
+    aut = m.get("autonomy") or {}
+    if aut.get("missing"):
+        aut_html = f'<p class="notes">{_esc(aut.get("missing"))}</p>'
+    else:
+        aut_items = [
+            ("Toques do operador (total)", _fmt_html(aut.get("total_touches"))),
+            ("Mensagens do operador", _fmt_html(aut.get("operator_messages"))),
+            ("Intervenções", _fmt_html(aut.get("operator_interventions"))),
+            ("Decisões do operador", _fmt_html(aut.get("operator_decisions"))),
+            ("Transições por operador", _fmt_html(aut.get("operator_transitions"))),
+            ("Ações em cards (auditoria)", _fmt_html(aut.get("operator_card_actions"))),
+            ("Tempo médio de resposta (s)", _fmt_html(aut.get("avg_response_s"))),
+            ("Toques por card concluído", _fmt_html(aut.get("touches_per_done_card"))),
+        ]
+        items_html = "".join(f'<li><span>{label}</span><strong class="num">{val}</strong></li>'
+                             for label, val in aut_items)
+        notes = []
+        for key in ("avg_response_missing", "touches_per_done_missing"):
+            if aut.get(key):
+                notes.append(f'<li>{_esc(aut[key])}</li>')
+        band_badge = _status_badge(aut.get("band_status") or "neutral")
+        aut_html = (f'<ul class="metrics">{items_html}</ul><p class="notes">Faixa de toques por card: {band_badge}</p>'
+                    + (f'<ul class="notes">{"".join(notes)}</ul>' if notes else ""))
+    sections.append(f"""
+  <section class="card">
+    <h2 title="{_esc(tips.get('autonomy', ''))}">Autonomia do operador</h2>
+    {aut_html}
+  </section>""")
+
+    # Estimate vs actual
+    est = m.get("estimate_vs_actual") or {}
+    if est.get("missing"):
+        est_html = f'<p class="notes">{_esc(est.get("missing"))}</p>'
+    else:
+        est_rows = ""
+        cls_labels = {"low": "P (baixo)", "medium": "M (médio)", "high": "G (alto)"}
+        for cls, v in (est.get("classes") or {}).items():
+            est_rows += (f'<tr><td>{_esc(cls_labels.get(cls, cls))}</td><td class="num">{_esc(v.get("n"))}</td>'
+                         f'<td class="num">{_fmt_html(v.get("median_actual_s"))}</td>'
+                         f'<td class="num">{_fmt_html(v.get("target_s"))}</td>'
+                         f'<td class="num">{_fmt_html(v.get("ratio"))}</td>'
+                         f'<td>{_status_badge(v.get("verdict") or "neutral")}</td></tr>')
+        if not est_rows:
+            est_rows = f'<tr><td>{DASH}</td><td class="num">{DASH}</td><td class="num">{DASH}</td><td class="num">{DASH}</td><td class="num">{DASH}</td><td>{DASH}</td></tr>'
+        est_html = f"""
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Classe</th><th class="num">n</th><th class="num">Mediana real (s)</th><th class="num">Meta (s)</th><th class="num">Razão</th><th>Veredito</th></tr></thead>
+        <tbody>{est_rows}</tbody>
+      </table>
+    </div>"""
+    sections.append(f"""
+  <section class="card">
+    <h2 title="{_esc(tips.get('estimate_vs_actual', ''))}">Estimativa x realizado</h2>
+    {est_html}
+  </section>""")
+
+    # Scout vs diff
+    sc = m.get("scout_vs_diff") or {}
+    if not sc.get("available"):
+        sc_html = f'<p class="notes">{DASH} {_esc(sc.get("missing") or "")}</p>'
+    else:
+        def toks(vals):
+            return ", ".join(_esc(v) for v in vals) if vals else DASH
+        sc_html = f"""
+    <ul class="metrics">
+      <li><span>Precisão</span><strong class="num">{_fmt_html(sc.get("precision"))}</strong></li>
+      <li><span>Recall</span><strong class="num">{_fmt_html(sc.get("recall"))}</strong></li>
+    </ul>
+    <ul class="notes">
+      <li>Casados: {toks(sc.get("matched") or [])}</li>
+      <li>Previstos ausentes no diff real: {toks(sc.get("missing_in_actual") or [])}</li>
+      <li>Inesperados no diff real: {toks(sc.get("unexpected") or [])}</li>
+    </ul>"""
+    sections.append(f"""
+  <section class="card">
+    <h2 title="{_esc(tips.get('scout_vs_diff', ''))}">Previsto pelo scout x diff real</h2>
+    {sc_html}
+  </section>""")
+
+    # Lead tail
+    lt = m.get("lead_tail") or {}
+    if lt.get("missing"):
+        lt_html = f'<p class="notes">{DASH} {_esc(lt.get("missing"))}</p>'
+    else:
+        narr = "".join(f"<li>{_esc(line)}</li>" for line in (lt.get("narrative") or []))
+        drv_rows = ""
+        for drv in lt.get("drivers") or []:
+            phase_label = PHASE_LABELS.get(drv.get("slowest_phase"), drv.get("slowest_phase") or DASH)
+            drv_rows += (f'<tr><td>{_esc(drv.get("demand_id"))}</td><td>{_esc(drv.get("title") or DASH)}</td>'
+                         f'<td class="num">{_fmt_html(drv.get("cycle_s"))}</td>'
+                         f'<td class="num">{_fmt_html(drv.get("human_wait_s"))}</td>'
+                         f'<td class="num">{_esc(drv.get("rework"))}</td>'
+                         f'<td>{_esc(phase_label)} ({_fmt_html(drv.get("slowest_phase_s"))} s)</td></tr>')
+        if not drv_rows:
+            drv_rows = f'<tr><td>{DASH}</td><td>{DASH}</td><td class="num">{DASH}</td><td class="num">{DASH}</td><td class="num">{DASH}</td><td>{DASH}</td></tr>'
+        annex = " (anexo forense)" if lt.get("out_of_band") else ""
+        lt_html = f"""
+    <p class="notes">p95: {_fmt_html(lt.get("p95_s"))} s {_status_badge(lt.get("band_status") or "neutral")}{_esc(annex)}</p>
+    <ul class="notes">{narr}</ul>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Demanda</th><th>Título</th><th class="num">Ciclo (s)</th><th class="num">Espera humana (s)</th><th class="num">Retrabalho</th><th>Fase mais lenta</th></tr></thead>
+        <tbody>{drv_rows}</tbody>
+      </table>
+    </div>"""
+    sections.append(f"""
+  <section class="card">
+    <h2 title="{_esc(tips.get('lead_tail', ''))}">Diagnóstico de cauda de lead time</h2>
+    {lt_html}
+  </section>""")
+
+    # Glossary
+    gloss_rows = "".join(
+        f'<tr title="{_esc(item.get("tooltip") or "")}"><td title="{_esc(item.get("tooltip") or "")}">'
+        f'<strong>{_esc(item.get("term") or "")}</strong></td>'
+        f'<td>{_esc(item.get("formula") or "")}</td></tr>'
+        for item in glossary)
+    sections.append(f"""
+  <section class="card">
+    <h2>Glossário com fórmula</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Métrica</th><th>Fórmula</th></tr></thead>
+        <tbody>{gloss_rows or f'<tr><td>{DASH}</td><td>{DASH}</td></tr>'}</tbody>
+      </table>
+    </div>
+  </section>""")
+
+    return "".join(sections)
 
 
 def render_html(data: dict) -> str:
@@ -630,6 +1711,8 @@ def render_html(data: dict) -> str:
         entries = "".join(f"<li>{_esc(item)}</li>" for item in items) if items else f"<li>{DASH}</li>"
         learning_html += f"<h3>{_esc(label)}</h3><ul class=\"notes\">{entries}</ul>"
 
+    metrics_html = _metrics_sections_html(data.get("metrics") or {})
+
     return f"""<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -671,6 +1754,12 @@ def render_html(data: dict) -> str:
     padding: 7px 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; }}
   .metrics span {{ color: var(--muted); }}
   .notes {{ margin: 0; padding-left: 20px; color: var(--muted); display: grid; gap: 6px; }}
+  .missing {{ color: var(--muted); font-size: 11px; }}
+  .badge {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }}
+  .badge-ok {{ background: color-mix(in srgb, #22c55e 15%, transparent); color: #22c55e; }}
+  .badge-warn {{ background: color-mix(in srgb, #f59e0b 15%, transparent); color: #f59e0b; }}
+  .badge-bad {{ background: color-mix(in srgb, #ef4444 15%, transparent); color: #ef4444; }}
+  .badge-neutral {{ background: color-mix(in srgb, var(--muted) 15%, transparent); color: var(--muted); }}
   @media (max-width: 640px) {{
     .page {{ padding: 14px 12px 32px; }}
     .card {{ padding: 13px 12px; }}
@@ -700,6 +1789,7 @@ def render_html(data: dict) -> str:
     <h3>Métricas</h3>
     <ul class="metrics">{metric_items}</ul>
   </section>
+{metrics_html}
   <section class="card">
     <h2>Afirmações verificadas</h2>
     <div class="table-wrap">
@@ -730,6 +1820,8 @@ def render_html(data: dict) -> str:
       <li><code>—</code> significa sem dados, não zero.</li>
       <li>As afirmações verificadas cobrem apenas declarações que os agentes registraram; declarações não registradas não são medidas.</li>
       <li>Métricas de produção (deploys, incidentes) estão fora do alcance do kit: o fluxo termina em pronta para merge.</li>
+      <li>Métricas novas usam apenas o banco (zero estimativa de modelo); <code>—</code> nomeia a instrumentação ausente.</li>
+      <li>Faixas de expectativa são calibráveis em <code>meta</code>; demandas <code>is_kit_cycle</code> e denylist ficam fora dos agregados.</li>
     </ul>
   </section>
 </main>
