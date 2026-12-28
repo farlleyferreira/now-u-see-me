@@ -3,9 +3,23 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
-## Estado atual (2026-12-27) — skills por papel criadas; repo publicado no GitHub
+## Estado atual (2026-12-27) — plano v1.0 aprovado; pronto para execução
 
-Branch `nusm/v0.x` mergeado em `main`. 255 testes OK (v0.x). Repo criado em **https://github.com/farlleyferreira/now-u-see-me** (público, Apache-2.0).
+Branch `main`, commit `52fc8c1` (bugfix BUG-C). Repo público: **https://github.com/farlleyferreira/now-u-see-me**
+
+**Hoje foi feito:**
+- 13 skills por papel criadas (`src/nowuseeme/skills/`) — commit 4b93554
+- BUG-C corrigido: `advance_phase` exige documento antes de sair de `interview` — commit 52fc8c1 (260 testes OK)
+- SOULs localizados em `~/.hermes/profiles/nusm-*/SOUL.md` (gerados de `profiles/__init__.py`; migrar para .md no repo é AC-01 do plano v1.0)
+
+**Demanda do plano v1.0:** `dem_4c45a8fc7d3d` (projeto `prj_a57cc49affcd`)
+- PRD v7: 20 critérios de aceite (AC-01..AC-20), aprovado
+- TRD v1: 16 decisões arquiteturais (AD-01..AD-16), aprovado
+- Plano: 19 tasks em 9 épicos, aprovado pelo operador
+- Fase: `execution`, 19 cards em `planned`
+- Gates: `prd` ✅ aprovado, `trd` ✅ aprovado
+
+**Próximo passo (amanhã):** iniciar execução — developer-agent começa por EP-01 (AD-01 SOULs .md + AD-02 skills_router). Ordem: AD-01+02 → AD-13 → AD-06 → AD-11+10 → AD-05 → AD-07 → AD-08 → AD-03 → AD-04 → AD-09 → AD-12 → AD-14 → AD-15+16 → scout re-eval.
 
 **Commit 4b93554:** 13 skills criadas (parity #120-126, 128, 131):
 - `common/dev-team-protocol`, `common/caveman`
