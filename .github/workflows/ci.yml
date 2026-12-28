@@ -29,6 +29,24 @@ jobs:
           python -m pip install --upgrade build
           python -m build
 
+  doctor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Configure git for tests
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Run doctor (runtime checks disabled in CI)
+        env:
+          NUSM_DOCTOR_RUNTIME: "0"
+        run: now-u-see-me doctor
+
   skills-lint:
     runs-on: ubuntu-latest
     steps:
