@@ -53,6 +53,9 @@ class ServiceBase(TempHome):
     def to_standard_execution(self):
         self.to_standard_planning()
         self.svc.advance_phase(self.did, actor="architect-agent")  # planning -> plan_review
+        # approve plan_review gate (backed by trd document which already exists)
+        mid = self.svc.record_operator_message("I approve the plan", session_id="s1", demand_id=self.did)
+        self.svc.decide(self.did, "plan_review", "approved", actor="operator", message_id=mid)
         self.svc.advance_phase(self.did, actor="architect-agent")  # plan_review -> execution
 
 
@@ -150,6 +153,8 @@ class EvaluationCardTest(ServiceBase):
         self.svc.advance_phase(self.did, actor="architect-agent")  # planning -> plan_review
         self.svc.move_card(review, "done", actor="scout-agent")
         self.assertEqual(self.col(review), "done")
+        mid = self.svc.record_operator_message("I approve the plan", session_id="s1", demand_id=self.did)
+        self.svc.decide(self.did, "plan_review", "approved", actor="operator", message_id=mid)
         self.svc.advance_phase(self.did, actor="architect-agent")  # plan_review -> execution
         self.svc.move_card(execution, "done", actor="scout-agent")
         self.assertEqual(self.col(execution), "done")
@@ -173,6 +178,8 @@ class EvaluationCardTest(ServiceBase):
 
     def test_normal_card_cannot_skip_planned_to_done(self):
         self.svc.advance_phase(self.did, actor="architect-agent")  # planning -> plan_review
+        mid = self.svc.record_operator_message("I approve the plan", session_id="s1", demand_id=self.did)
+        self.svc.decide(self.did, "plan_review", "approved", actor="operator", message_id=mid)
         self.svc.advance_phase(self.did, actor="architect-agent")  # plan_review -> execution
         task = self.svc.create_card(self.did, "task", "Implement", assignee="developer-agent", complexity="low",
                                     impact="low", risk="low", justification="changes foo.py")
@@ -247,6 +254,85 @@ class GateTest(ServiceBase):
                         condition="keep the old endpoint")
         self.svc.advance_phase(self.did, actor="product-agent")
         self.assertEqual(self.phase(), "execution")
+
+
+class PlanReviewGateTest(ServiceBase):
+    """AC-14: plan_review gate active by default; operator approves before any card -> dev."""
+
+    def setUp(self):
+        super().setUp()
+        self.to_standard_planning()
+        # advance to plan_review
+        self.svc.advance_phase(self.did, actor="architect-agent")  # planning -> plan_review
+
+    def _approve_plan_review(self):
+        mid = self.svc.record_operator_message("I approve the plan", session_id="s1", demand_id=self.did)
+        self.svc.decide(self.did, "plan_review", "approved", actor="operator", message_id=mid)
+
+    def test_plan_review_in_gates(self):
+        """plan_review gate is registered in the flow."""
+        from nowuseeme import flow as fl
+        f = fl.load()
+        self.assertIn("plan_review", f.gates)
+        self.assertIn("plan_review", f.gate_documents)
+
+    def test_move_card_refused_while_gate_pending(self):
+        """Regular card move refused with gate_pending while plan_review gate not approved."""
+        task = self.svc.create_card(self.did, "task", "Impl", assignee="developer-agent",
+                                    complexity="low", impact="low", risk="low",
+                                    justification="changes foo.py")
+        with self.assertRaises(Refused) as cm:
+            self.svc.move_card(task, "dev", actor="developer-agent")
+        self.assertEqual(cm.exception.code, "gate_pending")
+
+    def test_advance_phase_refused_while_gate_pending(self):
+        """advance_phase from plan_review to execution refused while gate not approved."""
+        with self.assertRaises(Refused) as cm:
+            self.svc.advance_phase(self.did, actor="architect-agent")
+        self.assertEqual(cm.exception.code, "gate_pending")
+
+    def test_nusm_decide_plan_review_opens_gate(self):
+        """nusm_decide with gate='plan_review' opens the gate and allows advance_phase."""
+        self._approve_plan_review()
+        # now advance_phase should succeed
+        phase = self.svc.advance_phase(self.did, actor="architect-agent")
+        self.assertEqual(phase, "execution")
+
+    def test_evaluation_card_unaffected_by_pending_gate(self):
+        """Evaluation cards (scout-agent) can still move planned->done during plan_review."""
+        eval_card = self.svc.create_card(
+            self.did, "task", "Evaluate X", assignee="scout-agent",
+            complexity="low", impact="low", risk="low",
+            justification="evaluates approach", is_evaluation=True,
+        )
+        # should not raise gate_pending
+        self.svc.move_card(eval_card, "done", actor="scout-agent")
+        col = self.store.conn.execute("SELECT column_name FROM cards WHERE id=?", (eval_card,)).fetchone()[0]
+        self.assertEqual(col, "done")
+
+    def test_gate_pending_after_new_trd_version(self):
+        """Gate closes if TRD document is updated after the approval."""
+        self._approve_plan_review()
+        # save a new TRD version — this reopens the gate
+        self.svc.save_document(self.did, "trd", "# TRD v2 updated", author="architect-agent")
+        # advance_phase should now be refused again (gate_pending)
+        # Note: demand is still in plan_review (we didn't advance yet)
+        with self.assertRaises(Refused) as cm:
+            self.svc.advance_phase(self.did, actor="architect-agent")
+        self.assertEqual(cm.exception.code, "gate_pending")
+
+    def test_move_card_allowed_in_execution_after_gate_approved(self):
+        """After gate approval and phase advance, cards move normally in execution."""
+        self._approve_plan_review()
+        self.svc.advance_phase(self.did, actor="architect-agent")  # -> execution
+        self.assertEqual(self.phase(), "execution")
+        task = self.svc.create_card(self.did, "task", "Impl", assignee="developer-agent",
+                                    complexity="low", impact="low", risk="low",
+                                    justification="changes foo.py")
+        # planned -> dev should work in execution
+        self.svc.move_card(task, "dev", actor="developer-agent")
+        col = self.store.conn.execute("SELECT column_name FROM cards WHERE id=?", (task,)).fetchone()[0]
+        self.assertEqual(col, "dev")
 
 
 class ProxyTest(ServiceBase):

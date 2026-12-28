@@ -379,6 +379,11 @@ class Service:
                                              "reason": mask(reason) if reason else None, "created_at": now()})]
             self._commit("transition", ops)
             return
+        if d["phase"] == "plan_review":
+            gate = self.flow.gate_for("plan_review")
+            if gate and not self._gate_open(card["demand_id"], gate):
+                raise Refused("gate_pending",
+                               "the plan_review gate needs the operator's approval before cards can move to dev")
         if d["phase"] != "execution":
             raise Refused("wrong_phase", "cards move only during execution")
         cols = self.flow.card_columns

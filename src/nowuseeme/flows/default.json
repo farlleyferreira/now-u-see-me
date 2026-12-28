@@ -18,8 +18,8 @@
       "flags": []
     }
   },
-  "gates": {"prd_review": "prd", "trd_review": "trd", "summary_review": "summary"},
-  "gate_documents": {"prd": "prd", "trd": "trd", "summary": "summary"},
+  "gates": {"prd_review": "prd", "trd_review": "trd", "summary_review": "summary", "plan_review": "plan_review"},
+  "gate_documents": {"prd": "prd", "trd": "trd", "summary": "summary", "plan_review": "trd"},
   "card_columns": ["planned", "dev", "security", "qa", "validation", "done"],
   "card_backward": [["security", "dev"], ["qa", "dev"]],
   "track_floor_risks": ["data", "security"]

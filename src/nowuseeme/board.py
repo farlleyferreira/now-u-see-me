@@ -122,7 +122,7 @@ def demand_detail(store: Store, fl, demand_id: str) -> dict:
 
 
 # Board-facing pt-BR display for gates/documents (technical identifiers stay in the API).
-GATE_LABEL = {"prd": "PRD", "trd": "TRD", "summary": "Resumo"}
+GATE_LABEL = {"prd": "PRD", "trd": "TRD", "summary": "Resumo", "plan_review": "Revisão do Plano"}
 
 # Service refusals reachable from a board decision, translated at the HTTP boundary only.
 REFUSAL_MESSAGES = {
