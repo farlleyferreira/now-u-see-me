@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from html import escape
 from pathlib import Path
 
 from . import report
@@ -11,6 +12,15 @@ from .store import Store
 HUMAN_KINDS = ("prd", "trd", "threat", "atlas_rules", "atlas_tech", "summary")
 _HEADER = re.compile(r"^<!-- nowuseeme: kind=(?P<kind>\S+) version=(?P<version>\d+) sha256=(?P<sha>[0-9a-f]{64}) -->\n")
 
+_DOC_TITLES = {
+    "prd": "PRD",
+    "trd": "TRD",
+    "summary": "Resumo",
+    "threat": "Modelo de Ameaças",
+    "atlas_rules": "Atlas — Regras de Negócio",
+    "atlas_tech": "Atlas — Dependências Técnicas",
+}
+
 
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -18,6 +28,260 @@ def _sha(text: str) -> str:
 
 def export_dir(project_root: Path, demand_id: str) -> Path:
     return Path(project_root) / "docs" / "now-u-see-me" / demand_id
+
+
+def _inline(text: str) -> str:
+    """Apply inline Markdown transforms; HTML-escapes literal text, preserves code spans."""
+    parts = re.split(r"(`[^`]+`)", text)
+    result = []
+    for i, part in enumerate(parts):
+        if i % 2 == 1:  # code span
+            result.append(f"<code>{escape(part[1:-1])}</code>")
+        else:
+            s = escape(part)
+            # links [text](url) — captures are already HTML-escaped at this point
+            s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', s)
+            # bold+italic ***
+            s = re.sub(r"\*\*\*(.+?)\*\*\*", r"<strong><em>\1</em></strong>", s)
+            # bold **
+            s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+            # italic * (single, not adjacent to another *)
+            s = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", s)
+            # strikethrough ~~
+            s = re.sub(r"~~(.+?)~~", r"<del>\1</del>", s)
+            result.append(s)
+    return "".join(result)
+
+
+def _md_to_html(text: str) -> str:
+    """Convert Markdown to an HTML fragment using regex transforms only. No external deps."""
+    lines = text.splitlines()
+    out: list[str] = []
+    state = "normal"  # normal | code | ul | ol | table
+    code_lang = ""
+    code_lines: list[str] = []
+    table_header: list[str] | None = None  # buffered first table row (before separator)
+    para: list[str] = []
+
+    def flush_para() -> None:
+        if para:
+            out.append(f"<p>{_inline(' '.join(para))}</p>")
+            para.clear()
+
+    def close_state() -> None:
+        nonlocal state, code_lang, table_header
+        if state == "code":
+            lang_class = f' class="language-{escape(code_lang)}"' if code_lang else ""
+            out.append(f"<pre><code{lang_class}>{escape(chr(10).join(code_lines))}</code></pre>")
+            code_lines.clear()
+            code_lang = ""
+        elif state == "ul":
+            out.append("</ul>")
+        elif state == "ol":
+            out.append("</ol>")
+        elif state == "table":
+            if table_header is not None:
+                heads = "".join(f"<th>{_inline(c)}</th>" for c in table_header)
+                out.append(
+                    f'<div class="table-wrap"><table><thead><tr>{heads}</tr></thead>'
+                    f"<tbody></tbody></table></div>"
+                )
+                table_header = None
+            else:
+                out.append("</tbody></table></div>")
+        state = "normal"
+
+    for line in lines:
+        # Code fence ``` or ~~~
+        if line.startswith("```") or line.startswith("~~~"):
+            if state == "code":
+                close_state()
+            else:
+                flush_para()
+                if state != "normal":
+                    close_state()
+                state = "code"
+                code_lang = line[3:].strip()
+            continue
+
+        if state == "code":
+            code_lines.append(line)
+            continue
+
+        # ATX Header
+        hm = re.match(r"^(#{1,6})\s+(.*)", line)
+        if hm:
+            flush_para()
+            if state != "normal":
+                close_state()
+            level = len(hm.group(1))
+            out.append(f"<h{level}>{_inline(hm.group(2).rstrip('#').rstrip())}</h{level}>")
+            continue
+
+        # Horizontal rule (3+ hyphens/asterisks/underscores, optionally spaced)
+        if re.match(r"^([-*_] *){3,}$", line.strip()) and line.strip():
+            flush_para()
+            if state != "normal":
+                close_state()
+            out.append("<hr>")
+            continue
+
+        # Table row
+        if "|" in line and line.lstrip().startswith("|"):
+            stripped = line.strip().strip("|")
+            cells = [c.strip() for c in stripped.split("|")]
+            is_sep = bool(cells) and all(re.match(r"^:?-+:?$", c) for c in cells if c.strip())
+
+            if is_sep:
+                if state == "table" and table_header is not None:
+                    heads = "".join(f"<th>{_inline(c)}</th>" for c in table_header)
+                    out.append(
+                        f'<div class="table-wrap"><table><thead><tr>{heads}</tr></thead><tbody>'
+                    )
+                    table_header = None
+                continue
+
+            flush_para()
+            if state != "table":
+                if state != "normal":
+                    close_state()
+                state = "table"
+                table_header = cells
+                continue
+
+            # Already in table body
+            if table_header is not None:
+                # Second data row before separator: emit header first
+                heads = "".join(f"<th>{_inline(c)}</th>" for c in table_header)
+                out.append(
+                    f'<div class="table-wrap"><table><thead><tr>{heads}</tr></thead><tbody>'
+                )
+                table_header = None
+            row = "".join(f"<td>{_inline(c)}</td>" for c in cells)
+            out.append(f"<tr>{row}</tr>")
+            continue
+
+        # Unordered list item
+        ulm = re.match(r"^[ \t]*[-*+]\s+(.*)", line)
+        if ulm:
+            flush_para()
+            if state == "table":
+                close_state()
+            if state == "ol":
+                close_state()
+            if state == "normal":
+                out.append("<ul>")
+                state = "ul"
+            out.append(f"<li>{_inline(ulm.group(1))}</li>")
+            continue
+
+        # Ordered list item
+        olm = re.match(r"^[ \t]*\d+[.)]\s+(.*)", line)
+        if olm:
+            flush_para()
+            if state == "table":
+                close_state()
+            if state == "ul":
+                close_state()
+            if state == "normal":
+                out.append("<ol>")
+                state = "ol"
+            out.append(f"<li>{_inline(olm.group(1))}</li>")
+            continue
+
+        # Blank line — close lists/tables, flush paragraph
+        if not line.strip():
+            flush_para()
+            if state in ("ul", "ol", "table"):
+                close_state()
+            continue
+
+        # Regular text
+        if state != "normal":
+            flush_para()
+            close_state()
+        para.append(line)
+
+    flush_para()
+    if state != "normal":
+        close_state()
+
+    return "\n".join(out)
+
+
+_DOC_CSS = """\
+  :root {
+    --bg: var(--background, #0f1115);
+    --fg: var(--foreground, #e6e8ee);
+    --muted: var(--muted-foreground, #8b93a7);
+    --link: var(--accent, #7c9cff);
+    --line: var(--border, #2a2f3a);
+    --panel: var(--card, #171a21);
+    --code-bg: color-mix(in srgb, var(--fg) 5%, var(--panel));
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .page { max-width: 860px; margin: 0 auto; padding: 32px 20px 56px; }
+  .prose { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 28px 32px; }
+  h1 { margin: 0 0 20px; font-size: 24px; line-height: 1.3; overflow-wrap: anywhere; }
+  h2 { margin: 32px 0 10px; font-size: 17px; padding-bottom: 6px;
+    border-bottom: 1px solid var(--line); }
+  h3 { margin: 24px 0 8px; font-size: 14px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .6px; }
+  h4, h5, h6 { margin: 16px 0 6px; font-size: 14px; }
+  p { margin: 0 0 14px; }
+  ul, ol { margin: 0 0 14px; padding-left: 24px; }
+  li { margin-bottom: 4px; }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 13px;
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: 14px 16px; overflow-x: auto; margin: 0 0 16px; }
+  pre code { background: none; border: none; padding: 0; font-size: 13px; }
+  hr { border: none; border-top: 1px solid var(--line); margin: 24px 0; }
+  del { color: var(--muted); text-decoration: line-through; }
+  strong { font-weight: 600; }
+  .table-wrap { overflow-x: auto; margin: 0 0 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line);
+    white-space: nowrap; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase;
+    letter-spacing: .5px; font-weight: 600; }
+  tbody tr:last-child td { border-bottom: 0; }
+  @media (max-width: 640px) {
+    .page { padding: 16px 12px 36px; }
+    .prose { padding: 18px 16px; }
+    h1 { font-size: 20px; }
+  }"""
+
+
+def render_doc_html(kind: str, content: str) -> str:
+    """Render a Markdown document as a self-contained HTML5 page (no CDN, no external deps)."""
+    title = escape(_DOC_TITLES.get(kind, kind.upper()))
+    body = _md_to_html(content)
+    return f"""<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+{_DOC_CSS}
+</style>
+</head>
+<body>
+<main class="page">
+  <article class="prose">
+{body}
+  </article>
+</main>
+</body>
+</html>
+"""
 
 
 def export(store: Store, demand_id: str, project_root: Path) -> list:
@@ -34,6 +298,11 @@ def export(store: Store, demand_id: str, project_root: Path) -> list:
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             f.write(header + row["content"])
         written.append(p)
+        # HTML export alongside .md — self-contained, no CDN, no external deps
+        hp = out_dir / f"{kind}.html"
+        with open(hp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(render_doc_html(kind, row["content"]))
+        written.append(hp)
     out_dir.mkdir(parents=True, exist_ok=True)
     report_path = out_dir / "report.html"
     with open(report_path, "w", encoding="utf-8", newline="\n") as f:
