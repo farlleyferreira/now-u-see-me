@@ -15,7 +15,7 @@ class SchemaMigrationTest(TempHome):
     """M-01: board_sessions table created by migration."""
 
     def test_schema_version_is_7(self):
-        self.assertEqual(SCHEMA_VERSION, 7)
+        self.assertEqual(SCHEMA_VERSION, 8)
 
     def test_board_sessions_table_exists_after_migration(self):
         store = Store(paths.db_path())
@@ -69,7 +69,7 @@ class SchemaMigrationTest(TempHome):
         ).fetchall()
         version = store.schema_version()
         store.close()
-        self.assertEqual(version, 7)
+        self.assertEqual(version, 8)
         self.assertEqual(len(rows), 1)
 
     def test_migration_is_reversible_backup_created(self):

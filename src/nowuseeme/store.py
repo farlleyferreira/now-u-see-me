@@ -8,7 +8,7 @@ import uuid
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # Upgrades applied in order to databases created by older versions (schema.sql always holds the latest shape).
 _UPGRADES = {
@@ -34,6 +34,17 @@ _UPGRADES = {
         "token TEXT NOT NULL, "
         "pid INTEGER NOT NULL, "
         "started_at REAL NOT NULL)"
+    ],
+    8: [
+        "CREATE TABLE IF NOT EXISTS auto_sessions("
+        "id TEXT PRIMARY KEY, "
+        "demand_id TEXT NOT NULL, "
+        "agent TEXT NOT NULL, "
+        "token TEXT NOT NULL, "
+        "status TEXT NOT NULL CHECK (status IN ('reserved','running','done','failed')), "
+        "triggered_by_gate TEXT, "
+        "created_at REAL NOT NULL, "
+        "finished_at REAL)"
     ],
 }
 

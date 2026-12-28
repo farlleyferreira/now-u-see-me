@@ -5,6 +5,7 @@ Every action goes through the same service rules as the chat: the board can neve
 """
 from __future__ import annotations
 
+import hashlib
 import http.server
 import json
 import os
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from . import flow as flow_mod
 from . import paths
+from . import auto_session as auto_session_mod
 from .service import Refused, Service
 from .store import Store, new_id
 
@@ -151,8 +153,12 @@ def refusal_message(exc: Refused) -> str:
 
 
 def decide(svc: Service, demand_id: str, gate: str, verdict: str, reason: str | None,
-           operator_id: str = "default") -> str:
-    """A board click is the operator's decision: it is recorded as an operator message, then decided on it."""
+           operator_id: str = "default", auto_session: bool = True) -> str:
+    """A board click is the operator's decision: it is recorded as an operator message, then decided on it.
+
+    When *auto_session* is True and the verdict is an approval, mode-B auto-session is triggered
+    in the background (best-effort; never rolls back the decision on failure).
+    """
     if verdict not in ("approved", "rejected"):
         raise Refused("invalid", "o veredito deve ser aprovado ou rejeitado")
     reason_text = reason.strip() if isinstance(reason, str) else ("" if reason is None else str(reason).strip())
@@ -169,7 +175,11 @@ def decide(svc: Service, demand_id: str, gate: str, verdict: str, reason: str | 
         f" Motivo: {reason_text}" if reason_text else "")
     sid = f"board:{operator_id}" if operator_id and operator_id != "default" else "board"
     mid = svc.record_operator_message(text, session_id=sid, demand_id=demand_id)
-    return svc.decide(demand_id, gate, verdict, "operator", message_id=mid, reason=reason_text or None)
+    dec_id = svc.decide(demand_id, gate, verdict, "operator", message_id=mid, reason=reason_text or None)
+    if auto_session:
+        auto_session_mod.auto_dispatch_after_decision(
+            svc.store, demand_id, gate, verdict)
+    return dec_id
 
 
 def _phase_of_gate(fl, gate):
@@ -310,9 +320,10 @@ def serve_forever(port: int = DEFAULT_PORT, operator_id: str | None = None) -> N
     operator_id = operator_id or get_operator_id()
     srv, real_port, token = make_server(port, operator_id=operator_id)
     sf = state_file(operator_id)
-    sf.parent.mkdir(parents=True, exist_ok=True)
+    sf.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     state = {"port": real_port, "token": token, "pid": os.getpid(), "operator_id": operator_id}
     sf.write_text(json.dumps(state), encoding="utf-8")
+    sf.chmod(0o600)  # H2: state file contains token; restrict to owner only
     # Register in board_sessions table so GET /sessions can list all running boards.
     _db_register_session(operator_id, real_port, token)
     try:
@@ -326,11 +337,13 @@ def _db_register_session(operator_id: str, port: int, token: str) -> None:
     try:
         store = Store(paths.db_path())
         sid = new_id("brd")
+        # H3: store sha256(token) so DB exposure does not leak usable tokens.
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
         with store.write() as c:
             c.execute(
                 "INSERT OR REPLACE INTO board_sessions(session_id, operator_id, port, token, pid, started_at) "
                 "VALUES (?,?,?,?,?,?)",
-                (sid, operator_id, port, token, os.getpid(), time.time()))
+                (sid, operator_id, port, token_hash, os.getpid(), time.time()))
         store.close()
     except Exception:  # noqa: BLE001 - best-effort registration
         pass

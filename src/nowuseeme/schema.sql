@@ -89,6 +89,16 @@ CREATE TABLE IF NOT EXISTS board_sessions(
   pid INTEGER NOT NULL,
   started_at REAL NOT NULL);
 
+CREATE TABLE IF NOT EXISTS auto_sessions(
+  id TEXT PRIMARY KEY,
+  demand_id TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  token TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('reserved','running','done','failed')),
+  triggered_by_gate TEXT,
+  created_at REAL NOT NULL,
+  finished_at REAL);
+
 CREATE INDEX IF NOT EXISTS ix_messages_demand ON messages(demand_id, id);
 CREATE INDEX IF NOT EXISTS ix_cards_demand ON cards(demand_id);
 CREATE INDEX IF NOT EXISTS ix_transitions_demand ON transitions(demand_id, id);
