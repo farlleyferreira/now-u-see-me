@@ -8,7 +8,7 @@ import uuid
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Upgrades applied in order to databases created by older versions (schema.sql always holds the latest shape).
 _UPGRADES = {
@@ -20,6 +20,7 @@ _UPGRADES = {
         "CREATE UNIQUE INDEX IF NOT EXISTS ux_decisions_message ON decisions(message_id) WHERE message_id IS NOT NULL",
     ],
     3: ["ALTER TABLE cards ADD COLUMN is_evaluation INTEGER NOT NULL DEFAULT 0"],
+    4: ["ALTER TABLE cards ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0"],
 }
 
 

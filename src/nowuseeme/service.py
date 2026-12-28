@@ -40,13 +40,13 @@ EVIDENCE_ROLES = {
     "product_validation": {"product-agent"},
 }
 MOVE_ROLES = {
-    ("planned", "dev"): {"developer-agent", "manager-agent"},
+    ("planned", "dev"): {"developer-agent", "manager-agent", "operator"},
     ("dev", "security"): {"developer-agent"},
     ("security", "qa"): {"security-agent"},
     ("security", "dev"): {"security-agent"},
     ("qa", "validation"): {"qa-agent"},
     ("qa", "dev"): {"qa-agent"},
-    ("validation", "done"): {"product-agent", "architect-agent", "manager-agent"},
+    ("validation", "done"): {"product-agent", "architect-agent", "manager-agent", "operator"},
 }
 
 
@@ -431,6 +431,30 @@ class Service:
                 self._commit("criterion", [{"op": "update", "table": "criteria",
                                             "set": {"status": "open", "evidence_id": None, "updated_at": now()},
                                             "where": {"id": crit_id}}])
+
+    def block_card(self, card_id: str, actor: str, reason: str | None = None) -> None:
+        """Flag a card as blocked (operator or manager only)."""
+        card = self._card(card_id)
+        if card["level"] == "epic":
+            raise Refused("epic_not_blockable", "epics cannot be blocked directly")
+        if actor not in {"operator", "manager-agent"}:
+            raise Refused("wrong_role", f"{actor} cannot block cards; use operator or manager-agent")
+        ops = [{"op": "update", "table": "cards", "set": {"blocked": 1}, "where": {"id": card_id}},
+               self._ins("transitions", {"demand_id": card["demand_id"], "card_id": card_id,
+                                         "from_state": card["column_name"], "to_state": "blocked",
+                                         "actor": actor, "reason": mask(reason) if reason else None,
+                                         "created_at": now()})]
+        self._commit("transition", ops)
+
+    def prioritize_card(self, card_id: str, priority: int, actor: str) -> None:
+        """Set the priority of a card (operator or manager only)."""
+        card = self._card(card_id)
+        if actor not in {"operator", "manager-agent"}:
+            raise Refused("wrong_role", f"{actor} cannot prioritize cards; use operator or manager-agent")
+        if not isinstance(priority, int):
+            raise Refused("invalid", "priority must be an integer")
+        ops = [{"op": "update", "table": "cards", "set": {"priority": priority}, "where": {"id": card_id}}]
+        self._commit("card", ops)
 
     def _epic_close_ops(self, card, card_id) -> list:
         """Extra ops (same journal entry) that close the parent epic once all its direct task children are done."""

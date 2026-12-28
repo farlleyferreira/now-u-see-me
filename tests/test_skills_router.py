@@ -34,7 +34,8 @@ class TestCatalogJson(unittest.TestCase):
         self.assertIsInstance(self.entries, list)
 
     def test_thirteen_entries(self):
-        self.assertEqual(len(self.entries), 13)
+        # 13 original + 9 role SKILL.md entries added by AD-12 = 22
+        self.assertEqual(len(self.entries), 22)
 
     def test_required_fields(self):
         for entry in self.entries:
@@ -121,9 +122,10 @@ class TestSkillsRouter(unittest.TestCase):
         self.assertEqual(len(skills), 3)
 
     def test_security_agent_no_role_specific_skills(self):
-        # security-agent has no dedicated local skill (only universal ones)
+        # security-agent has a dedicated local skill added by AD-12 (security/SKILL.md)
+        # 3 universal + 1 role-specific = 4
         skills = self.route("security-agent")
-        self.assertEqual(len(skills), 3)
+        self.assertEqual(len(skills), 4)
 
 
 class TestContextBuildIncludesSkills(unittest.TestCase):

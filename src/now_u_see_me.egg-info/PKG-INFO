@@ -62,7 +62,7 @@ hermes -p nowuseeme                             # then type: /now-u-see-me <what
 |---|---|
 | `now-u-see-me doctor` | Plain-language health checks |
 | `now-u-see-me install hermes` | Creates the dedicated `nowuseeme` Hermes profile (MCP server, hooks, skills) |
-| `now-u-see-me run-agent <agent> --demand <id> --task "..."` | Runs one agent on one task in a fresh window |
+| `now-u-see-me run-agent <agent> --demand <id> --task "..."` | Runs one agent on one task in a fresh window; runs in the background with no console window on Windows by default (`--window` to show it for debug) |
 | `now-u-see-me status` / `report <demand>` | Demands and the cycle report |
 | `now-u-see-me export <demand> --root <repo>` | Writes PRD/TRD/... into `docs/now-u-see-me/<demand>/`; your edits come back as new versions |
 | `now-u-see-me backup` / `restore <file>` | Consistent backups, the 3 most recent are kept |

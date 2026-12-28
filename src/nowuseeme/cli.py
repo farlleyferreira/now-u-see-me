@@ -70,6 +70,38 @@ def _parser() -> argparse.ArgumentParser:
     sp.add_argument("demand_id")
     sp.add_argument("--actor", default="manager-agent")
     sp.add_argument("--json", action="store_true")
+    # --- operator card commands ---
+    sp = sub.add_parser("card", help="operator card management (create/block/prioritize/move)")
+    card_sub = sp.add_subparsers(dest="card_cmd", required=True)
+    # create
+    cs = card_sub.add_parser("create", help="create a new card")
+    cs.add_argument("demand_id", help="demand the card belongs to")
+    cs.add_argument("title", help="card title")
+    cs.add_argument("--level", default="task", choices=["epic", "task", "subtask"],
+                    help="card level (default: task)")
+    cs.add_argument("--assignee", help="agent assignee")
+    cs.add_argument("--complexity", choices=["low", "medium", "high"])
+    cs.add_argument("--impact", choices=["low", "medium", "high"])
+    cs.add_argument("--risk", choices=["low", "medium", "high"])
+    cs.add_argument("--justification", help="non-blank justification (required for tasks)")
+    cs.add_argument("--parent-id", dest="parent_id", help="parent epic/task id")
+    cs.add_argument("--json", action="store_true")
+    # block
+    bs = card_sub.add_parser("block", help="flag a card as blocked")
+    bs.add_argument("card_id", help="card to block")
+    bs.add_argument("--reason", help="reason for the block")
+    bs.add_argument("--json", action="store_true")
+    # prioritize
+    ps = card_sub.add_parser("prioritize", help="set card priority (higher = more urgent)")
+    ps.add_argument("card_id", help="card to reprioritize")
+    ps.add_argument("priority", type=int, help="priority value (integer; higher = more urgent)")
+    ps.add_argument("--json", action="store_true")
+    # move
+    ms = card_sub.add_parser("move", help="move a card to a column (operator-allowed: planned->dev, validation->done)")
+    ms.add_argument("card_id", help="card to move")
+    ms.add_argument("to_column", help="destination column")
+    ms.add_argument("--reason", help="reason for the move")
+    ms.add_argument("--json", action="store_true")
     return p
 
 
@@ -283,6 +315,31 @@ def _run(args) -> int:
         _out(args, {"demand_id": args.demand_id, "phase": prev},
              f"demand {args.demand_id} rolled back to phase {prev!r}")
         return 0
+    if args.cmd == "card":
+        svc = open_service()
+        if args.card_cmd == "create":
+            cid = svc.create_card(
+                args.demand_id, args.level, args.title,
+                parent_id=args.parent_id, assignee=args.assignee,
+                complexity=args.complexity, impact=args.impact, risk=args.risk,
+                justification=args.justification,
+            )
+            _out(args, {"card_id": cid}, f"card {cid} created")
+            return 0
+        if args.card_cmd == "block":
+            svc.block_card(args.card_id, actor="operator", reason=args.reason)
+            _out(args, {"card_id": args.card_id, "blocked": True}, f"card {args.card_id} blocked")
+            return 0
+        if args.card_cmd == "prioritize":
+            svc.prioritize_card(args.card_id, args.priority, actor="operator")
+            _out(args, {"card_id": args.card_id, "priority": args.priority},
+                 f"card {args.card_id} priority set to {args.priority}")
+            return 0
+        if args.card_cmd == "move":
+            svc.move_card(args.card_id, args.to_column, actor="operator", reason=args.reason)
+            _out(args, {"card_id": args.card_id, "to_column": args.to_column},
+                 f"card {args.card_id} moved to {args.to_column}")
+            return 0
     return 2
 
 
