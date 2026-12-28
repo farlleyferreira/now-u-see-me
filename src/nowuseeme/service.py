@@ -128,6 +128,22 @@ class Service:
 
     # ---- projects, demands, thread ---------------------------------------------------------
     def register_project(self, name: str, root: str) -> str:
+        # Refuse test-home roots on the real (non-overridden) data directory to prevent
+        # agents from accidentally polluting real data while probing behaviour.
+        import os
+        from . import paths as _paths
+        if os.environ.get("NUSM_HOME") is None:
+            # running against the real default data dir
+            from pathlib import Path
+            root_path = Path(root)
+            if root_path.name.startswith("nusm-test-"):
+                raise Refused(
+                    "sandbox_required",
+                    f"root {root!r} looks like a sandbox test-home (nusm-test-*). "
+                    "Use sandbox.SandboxHome() or `now-u-see-me sandbox -- <cmd>` "
+                    "to probe behaviour in a disposable database; never call "
+                    "nusm_register_project on the real data directory with a test root.",
+                )
         existing = self._one("SELECT id FROM projects WHERE root=?", (root,))
         if existing:
             return existing[0]

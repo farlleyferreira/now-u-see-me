@@ -49,3 +49,6 @@ When a card comes back from dev after a fix:
 - Do not mark a criterion verified without running the test.
 - Do not move to done — that is product-agent after validation.
 - Do not skip the security column — card must arrive from security.
+- **Never call `nusm_register_project` or `nusm_open_demand` on the real MCP to probe or test
+  behaviour.** Use `sandbox.SandboxHome()` or `now-u-see-me sandbox -- <cmd>` for any
+  verification that needs a fresh database; the sandbox is deleted automatically after the run.

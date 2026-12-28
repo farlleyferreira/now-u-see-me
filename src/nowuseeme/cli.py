@@ -113,6 +113,15 @@ def _parser() -> argparse.ArgumentParser:
     ms.add_argument("to_column", help="destination column")
     ms.add_argument("--reason", help="reason for the move")
     ms.add_argument("--json", action="store_true")
+    sp = sub.add_parser(
+        "sandbox",
+        help="run a command inside a fresh disposable NUSM_HOME (deleted after, even on error)",
+    )
+    sp.add_argument(
+        "command",
+        nargs=argparse.REMAINDER,
+        help="command to run (after --); exit code of the command is forwarded",
+    )
     return p
 
 
@@ -392,6 +401,13 @@ def _run(args) -> int:
             _out(args, {"card_id": args.card_id, "to_column": args.to_column},
                  f"card {args.card_id} moved to {args.to_column}")
             return 0
+    if args.cmd == "sandbox":
+        from .sandbox import run_in_sandbox
+        cmd = [c for c in (args.command or []) if c != "--"]
+        if not cmd:
+            print("error: sandbox requires a command after --", file=sys.stderr)
+            return 2
+        return run_in_sandbox(cmd)
     return 2
 
 

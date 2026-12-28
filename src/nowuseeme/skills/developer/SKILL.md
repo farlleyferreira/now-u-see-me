@@ -52,3 +52,7 @@ When a card comes back from security or QA with a finding:
 - Do not widen scope without an approved decision.
 - Do not invent test results; run the tests and paste real output.
 - Do not mark criteria verified — that is qa-agent.
+- **Never call `nusm_register_project` or `nusm_open_demand` on the real MCP to probe or test
+  behaviour.** The real database belongs to the operator. Use `sandbox.SandboxHome()` (Python
+  context manager) or the CLI subcommand `now-u-see-me sandbox -- <cmd>` to run any verification
+  against a fresh, disposable database that is deleted automatically after the run, even on error.

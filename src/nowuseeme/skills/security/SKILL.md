@@ -75,3 +75,6 @@ For blocking findings also record `kind="finding_blocking"`.
 - Do not mark criteria verified — that is qa-agent.
 - Do not move directly to done.
 - Do not approve a scan without reading the actual diff.
+- **Never call `nusm_register_project` or `nusm_open_demand` on the real MCP to probe or test
+  behaviour.** Use `sandbox.SandboxHome()` or `now-u-see-me sandbox -- <cmd>` for any
+  verification that needs a fresh database; the sandbox is deleted automatically after the run.
