@@ -8,7 +8,7 @@ import uuid
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Upgrades applied in order to databases created by older versions (schema.sql always holds the latest shape).
 _UPGRADES = {
@@ -25,6 +25,15 @@ _UPGRADES = {
     6: [
         "CREATE TABLE IF NOT EXISTS card_deps("
         "card_id TEXT NOT NULL, depends_on TEXT NOT NULL, PRIMARY KEY(card_id, depends_on))"
+    ],
+    7: [
+        "CREATE TABLE IF NOT EXISTS board_sessions("
+        "session_id TEXT PRIMARY KEY, "
+        "operator_id TEXT NOT NULL DEFAULT 'default', "
+        "port INTEGER UNIQUE NOT NULL, "
+        "token TEXT NOT NULL, "
+        "pid INTEGER NOT NULL, "
+        "started_at REAL NOT NULL)"
     ],
 }
 

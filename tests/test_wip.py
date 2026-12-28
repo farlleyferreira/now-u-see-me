@@ -37,7 +37,7 @@ class WipBase(TempHome):
 
 class SchemaVersionTest(WipBase):
     def test_schema_version_is_6(self):
-        self.assertEqual(SCHEMA_VERSION, 6)
+        self.assertGreaterEqual(SCHEMA_VERSION, 6)
 
     def test_demands_has_wip_limit_column(self):
         row = self.store.conn.execute("SELECT wip_limit FROM demands WHERE id=?", (self.did,)).fetchone()

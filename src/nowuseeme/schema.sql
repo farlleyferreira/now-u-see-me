@@ -81,6 +81,14 @@ CREATE TABLE IF NOT EXISTS checkpoints(
 CREATE TABLE IF NOT EXISTS sessions(
   session_id TEXT PRIMARY KEY, agent TEXT NOT NULL, demand_id TEXT, card_id TEXT, created_at REAL NOT NULL);
 
+CREATE TABLE IF NOT EXISTS board_sessions(
+  session_id TEXT PRIMARY KEY,
+  operator_id TEXT NOT NULL DEFAULT 'default',
+  port INTEGER UNIQUE NOT NULL,
+  token TEXT NOT NULL,
+  pid INTEGER NOT NULL,
+  started_at REAL NOT NULL);
+
 CREATE INDEX IF NOT EXISTS ix_messages_demand ON messages(demand_id, id);
 CREATE INDEX IF NOT EXISTS ix_cards_demand ON cards(demand_id);
 CREATE INDEX IF NOT EXISTS ix_transitions_demand ON transitions(demand_id, id);

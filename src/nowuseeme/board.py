@@ -21,14 +21,20 @@ from pathlib import Path
 from . import flow as flow_mod
 from . import paths
 from .service import Refused, Service
-from .store import Store
+from .store import Store, new_id
 
 DEFAULT_PORT = 8765
 COOKIE = "nusm_board"
 
 
-def state_file() -> Path:
-    return paths.data_dir() / "board.json"
+def get_operator_id() -> str:
+    """Return the operator identifier from NUSM_OPERATOR env (default='default')."""
+    return os.environ.get("NUSM_OPERATOR", "default") or "default"
+
+
+def state_file(operator_id: str = "default") -> Path:
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in (operator_id or "default"))
+    return paths.data_dir() / f"board-{safe}.json"
 
 
 # ---- read model ----------------------------------------------------------------------------------
@@ -144,7 +150,8 @@ def refusal_message(exc: Refused) -> str:
     return REFUSAL_MESSAGES.get(exc.code, "a decisão foi recusada")
 
 
-def decide(svc: Service, demand_id: str, gate: str, verdict: str, reason: str | None) -> str:
+def decide(svc: Service, demand_id: str, gate: str, verdict: str, reason: str | None,
+           operator_id: str = "default") -> str:
     """A board click is the operator's decision: it is recorded as an operator message, then decided on it."""
     if verdict not in ("approved", "rejected"):
         raise Refused("invalid", "o veredito deve ser aprovado ou rejeitado")
@@ -160,7 +167,8 @@ def decide(svc: Service, demand_id: str, gate: str, verdict: str, reason: str | 
     word = "Aprovado" if verdict == "approved" else "Rejeitado"
     text = f"{word} pelo painel: {GATE_LABEL.get(gate, gate)} v{doc['version']}." + (
         f" Motivo: {reason_text}" if reason_text else "")
-    mid = svc.record_operator_message(text, session_id="board", demand_id=demand_id)
+    sid = f"board:{operator_id}" if operator_id and operator_id != "default" else "board"
+    mid = svc.record_operator_message(text, session_id=sid, demand_id=demand_id)
     return svc.decide(demand_id, gate, verdict, "operator", message_id=mid, reason=reason_text or None)
 
 
@@ -173,6 +181,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     server_version = "NowUSeeMeBoard/1"
     token = ""
     port = 0
+    operator_id = "default"
 
     def log_message(self, format, *args):  # noqa: A002 - quiet
         pass
@@ -233,6 +242,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if url.path == "/api/demands":
                 return self._send(200, {"demands": demands(store)})
+            if url.path == "/api/sessions":
+                rows = store.conn.execute(
+                    "SELECT session_id, operator_id, port, pid, started_at FROM board_sessions "
+                    "ORDER BY started_at DESC").fetchall()
+                return self._send(200, {"sessions": [dict(r) for r in rows]})
             if url.path.startswith("/api/demand/"):
                 did = urllib.parse.unquote(url.path[len("/api/demand/"):])
                 try:
@@ -267,7 +281,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         try:
             store, svc = self._open()
             dec = decide(svc, str(body.get("demand_id")), str(body.get("gate")), str(body.get("verdict")),
-                         body.get("reason"))
+                         body.get("reason"), self.operator_id)
             return self._send(200, {"decision_id": dec})
         except Refused as exc:
             return self._send(409, {"error": refusal_message(exc), "code": exc.code})
@@ -276,14 +290,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 store.close()
 
 
-def make_server(port: int = DEFAULT_PORT, token: str | None = None):
+def make_server(port: int = DEFAULT_PORT, token: str | None = None, operator_id: str = "default"):
     token = token or secrets.token_urlsafe(24)
     try:
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     except OSError:
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)  # port taken: any free one
     real_port = srv.server_address[1]
-    handler = type("Handler", (_Handler,), {"token": token, "port": real_port})
+    handler = type("Handler", (_Handler,), {"token": token, "port": real_port, "operator_id": operator_id})
     srv.RequestHandlerClass = handler
     return srv, real_port, token
 
@@ -292,15 +306,44 @@ def url_for(port: int, token: str) -> str:
     return f"http://127.0.0.1:{port}/?t={token}"
 
 
-def serve_forever(port: int = DEFAULT_PORT) -> None:
-    srv, real_port, token = make_server(port)
-    sf = state_file()
+def serve_forever(port: int = DEFAULT_PORT, operator_id: str | None = None) -> None:
+    operator_id = operator_id or get_operator_id()
+    srv, real_port, token = make_server(port, operator_id=operator_id)
+    sf = state_file(operator_id)
     sf.parent.mkdir(parents=True, exist_ok=True)
-    sf.write_text(json.dumps({"port": real_port, "token": token, "pid": os.getpid()}), encoding="utf-8")
+    state = {"port": real_port, "token": token, "pid": os.getpid(), "operator_id": operator_id}
+    sf.write_text(json.dumps(state), encoding="utf-8")
+    # Register in board_sessions table so GET /sessions can list all running boards.
+    _db_register_session(operator_id, real_port, token)
     try:
         srv.serve_forever()
     finally:
         srv.server_close()
+        _db_unregister_session(real_port)
+
+
+def _db_register_session(operator_id: str, port: int, token: str) -> None:
+    try:
+        store = Store(paths.db_path())
+        sid = new_id("brd")
+        with store.write() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO board_sessions(session_id, operator_id, port, token, pid, started_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (sid, operator_id, port, token, os.getpid(), time.time()))
+        store.close()
+    except Exception:  # noqa: BLE001 - best-effort registration
+        pass
+
+
+def _db_unregister_session(port: int) -> None:
+    try:
+        store = Store(paths.db_path())
+        with store.write() as c:
+            c.execute("DELETE FROM board_sessions WHERE port=?", (port,))
+        store.close()
+    except Exception:  # noqa: BLE001 - best-effort cleanup
+        pass
 
 
 def _alive(info: dict) -> bool:
@@ -313,9 +356,10 @@ def _alive(info: dict) -> bool:
         return False
 
 
-def ensure(launcher_cmd: list | None = None, timeout: float = 15.0) -> str:
+def ensure(launcher_cmd: list | None = None, timeout: float = 15.0, operator_id: str | None = None) -> str:
     """Start the board in the background if it is not running; return its URL."""
-    sf = state_file()
+    operator_id = operator_id or get_operator_id()
+    sf = state_file(operator_id)
     if sf.exists():
         try:
             info = json.loads(sf.read_text(encoding="utf-8"))
@@ -331,7 +375,7 @@ def ensure(launcher_cmd: list | None = None, timeout: float = 15.0) -> str:
         kw["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED | NEW_GROUP | NO_WINDOW
     else:
         kw["start_new_session"] = True
-    env = dict(os.environ, NUSM_HOME=str(paths.data_dir()))
+    env = dict(os.environ, NUSM_HOME=str(paths.data_dir()), NUSM_OPERATOR=operator_id)
     src = str(Path(__file__).resolve().parents[1])
     env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     subprocess.Popen(cmd, env=env, **kw)
@@ -348,8 +392,9 @@ def ensure(launcher_cmd: list | None = None, timeout: float = 15.0) -> str:
     raise RuntimeError("o painel não iniciou; rode `now-u-see-me board --serve` para ver o motivo")
 
 
-def stop() -> bool:
-    sf = state_file()
+def stop(operator_id: str | None = None) -> bool:
+    operator_id = operator_id or get_operator_id()
+    sf = state_file(operator_id)
     if not sf.exists():
         return False
     try:

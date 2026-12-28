@@ -13,7 +13,7 @@ class TempHome(unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        self._old_env = {k: os.environ.get(k) for k in ("NUSM_HOME", "NUSM_EVIDENCE_MAX", "NUSM_AGENT", "NUSM_DOCTOR_RUNTIME")}
+        self._old_env = {k: os.environ.get(k) for k in ("NUSM_HOME", "NUSM_EVIDENCE_MAX", "NUSM_AGENT", "NUSM_DOCTOR_RUNTIME", "NUSM_OPERATOR")}
         self.home = Path(tempfile.mkdtemp(prefix="nusm-test-"))
         os.environ["NUSM_HOME"] = str(self.home)
         os.environ.pop("NUSM_EVIDENCE_MAX", None)
