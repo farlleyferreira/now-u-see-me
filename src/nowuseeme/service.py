@@ -54,6 +54,7 @@ MOVE_ROLES = {
 
 WORK_PHASES = ("execution", "validation")
 # Card-bound agents work only on a card in their own column, during execution.
+# Exception: qa-agent gets a criterion-closing turn on a done card when it still has an open criterion.
 CARD_AGENT_COLUMNS = {"developer-agent": ("planned", "dev"), "security-agent": ("security",), "qa-agent": ("qa",)}
 # Audited touches (unlock/retry) allowed per card (#79).
 CARD_TOUCH_LIMIT = 3
@@ -600,6 +601,8 @@ class Service:
         cols = self.flow.card_columns
         if to_column not in cols:
             raise Refused("illegal_move", f"unknown column {to_column}")
+        if frm == "done":
+            raise Refused("illegal_move", f"done -> {to_column} is not allowed (a done card cannot be moved)")
         backward = (frm, to_column) in self.flow.card_backward
         forward = cols.index(to_column) == cols.index(frm) + 1
         if not (forward or backward):
@@ -981,6 +984,14 @@ class Service:
             if card["demand_id"] != demand_id:
                 raise Refused("invalid", "card belongs to another demand")
             if card["column_name"] not in CARD_AGENT_COLUMNS[agent]:
+                # Criterion-closing turn: qa-agent may work on a done card only while it has an open criterion,
+                # to record test_result evidence and close it with set_criterion. It still cannot move the card
+                # (move_card refuses every move from done) or change anything else.
+                if agent == "qa-agent" and card["column_name"] == "done":
+                    open_crit = self._one(
+                        "SELECT 1 FROM criteria WHERE card_id=? AND status='open' LIMIT 1", (card_id,))
+                    if open_crit is not None:
+                        return
                 raise Refused("wrong_column", f"card {card_id} is in {card['column_name']}; {agent} works on "
                                               f"cards in {list(CARD_AGENT_COLUMNS[agent])}")
 
