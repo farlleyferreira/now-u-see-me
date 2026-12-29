@@ -242,6 +242,73 @@ def set_metrics_denylist(store: Store, entries: list) -> list:
     return clean
 
 
+# #100 estimated cost: LOCAL dated price table in meta. No hardcoded default prices.
+PRICE_TABLE_META_KEY = "metrics.price_table"
+PRICE_CLASSES = ("input", "output", "cache_read", "cache_write")
+PRICE_UNIT = 1_000_000  # prices are per 1M tokens
+MAX_PRICE_TABLE_ENTRIES = 32
+MAX_PRICE_DATE_LEN = 32
+MAX_PRICE_CURRENCY_LEN = 16
+
+
+def _validate_price_table(table) -> dict:
+    """Validate a dated price table: ISO date, known token classes, finite positive prices, caps.
+
+    Rejects bool/NaN/Infinity and unknown keys; never fills a default price.
+    """
+    if not isinstance(table, dict):
+        raise ValueError("price table must be an object")
+    unknown = sorted(str(k) for k in table.keys() if k not in ("date", "currency", "prices"))
+    if unknown:
+        raise ValueError("unknown price table keys: " + ", ".join(unknown))
+    date = table.get("date")
+    if not isinstance(date, str) or not date.strip() or len(date) > MAX_PRICE_DATE_LEN:
+        raise ValueError("price table date must be a non-empty ISO date (YYYY-MM-DD)")
+    try:
+        datetime.date.fromisoformat(date.strip())
+    except ValueError:
+        raise ValueError("price table date must be a valid ISO date (YYYY-MM-DD)")
+    clean: dict = {"date": date.strip()}
+    if "currency" in table:
+        currency = table["currency"]
+        if (not isinstance(currency, str) or not currency.strip()
+                or len(currency) > MAX_PRICE_CURRENCY_LEN):
+            raise ValueError(f"currency must be a non-empty string up to {MAX_PRICE_CURRENCY_LEN} chars")
+        clean["currency"] = currency.strip()
+    prices = table.get("prices")
+    if not isinstance(prices, dict) or not prices:
+        raise ValueError("prices must be a non-empty object")
+    if len(prices) > MAX_PRICE_TABLE_ENTRIES:
+        raise ValueError(f"prices exceed maximum of {MAX_PRICE_TABLE_ENTRIES} entries")
+    clean_prices: dict = {}
+    for key, val in prices.items():
+        if not isinstance(key, str) or key not in PRICE_CLASSES:
+            raise ValueError(f"unknown price class {key!r}; allowed: {', '.join(PRICE_CLASSES)}")
+        if not _is_finite_number(val) or val <= 0:
+            raise ValueError(f"price {key} must be a positive finite number")
+        clean_prices[key] = float(val)
+    clean["prices"] = clean_prices
+    return clean
+
+
+def get_price_table(store: Store) -> dict | None:
+    """Return the validated local price table from meta, or None when absent/corrupt (#100)."""
+    raw = _meta_get(store, PRICE_TABLE_META_KEY, None)
+    if raw is None:
+        return None
+    try:
+        return _validate_price_table(raw)
+    except ValueError:
+        return None
+
+
+def set_price_table(store: Store, table) -> dict:
+    """Persist a validated dated local price table in meta; returns the effective table."""
+    clean = _validate_price_table(table)
+    _meta_set(store, PRICE_TABLE_META_KEY, clean)
+    return clean
+
+
 def _percentile(values, p: float):
     """Linear-interpolation percentile (numpy-style): k=(n-1)*p/100. None when empty."""
     xs = sorted(float(v) for v in values if v is not None)
@@ -842,6 +909,297 @@ def compute_metrics(store: Store, demand_id: str) -> dict:
     }
 
 
+FLOW_STAGE_LABELS = (
+    ("dependency_wait_s", "Espera por dependência (card_deps)"),
+    ("queue_wait_s", "Espera em fila (dispatcher_items)"),
+    ("execution_s", "Execução"),
+    ("human_wait_s", "Espera humana"),
+)
+
+
+def _card_execution_start(c, demand_id: str, card_id: str):
+    """First time the card entered execution (dev column); falls back to its first transition."""
+    row = c.execute(
+        "SELECT min(created_at) FROM transitions WHERE demand_id=? AND card_id=? AND to_state='dev'",
+        (demand_id, card_id)).fetchone()
+    if row is not None and row[0] is not None:
+        return row[0]
+    row = c.execute(
+        "SELECT min(created_at) FROM transitions WHERE demand_id=? AND card_id=?",
+        (demand_id, card_id)).fetchone()
+    return row[0] if row is not None else None
+
+
+def compute_flow_funnel(store: Store, demand_id: str) -> dict:
+    """Flow funnel (#92) per card and per demand from DB rows only.
+
+    Stages: dependency wait (card_deps -> done transition of the dependency), queue wait
+    (dispatcher_items queued/claimed/done with claimed_at or updated_at), execution (first dev
+    transition -> done transition) and human wait (documents -> operator decisions, demand-level
+    only: decisions/documents have no card_id). Missing rows render '—' naming the missing data.
+    """
+    c = store.conn
+    demand = c.execute("SELECT id, created_at, closed_at FROM demands WHERE id=?", (demand_id,)).fetchone()
+    cards_rows = c.execute(
+        "SELECT id, title, assignee, column_name, created_at FROM cards "
+        "WHERE demand_id=? AND level!='epic' ORDER BY created_at, id", (demand_id,)).fetchall()
+
+    def _done_at(card_id: str):
+        row = c.execute(
+            "SELECT min(created_at) FROM transitions WHERE demand_id=? AND card_id=? AND to_state='done'",
+            (demand_id, card_id)).fetchone()
+        return row[0] if row is not None else None
+
+    cards: dict = {}
+    dep_vals: list = []
+    dep_had_rows = False
+    queue_vals: list = []
+    queue_had_rows = False
+    exec_vals: list = []
+
+    for card in cards_rows:
+        cid = card["id"]
+        done_at = _done_at(cid)
+        missing: dict = {}
+        row_missing: dict = {}
+
+        # dependency wait: card_deps -> done transition of every dependency
+        deps = [r["depends_on"] for r in c.execute(
+            "SELECT depends_on FROM card_deps WHERE card_id=? ORDER BY depends_on", (cid,)).fetchall()]
+        if deps:
+            dep_had_rows = True
+            dep_done = {d: _done_at(d) for d in deps}
+            pending = sorted(d for d, ts in dep_done.items() if ts is None)
+            if pending:
+                dep_wait = None
+                row_missing["dependency_wait_s"] = (
+                    "dependência sem transição para done em transitions: " + ", ".join(pending))
+            else:
+                dep_wait = max(0.0, max(ts for ts in dep_done.values() if ts is not None) - card["created_at"])
+                dep_vals.append(dep_wait)
+        else:
+            dep_wait = None
+            row_missing["dependency_wait_s"] = "card sem dependências registradas em card_deps"
+
+        # queue wait: dispatcher_items rows of the card (queued/claimed stage)
+        items = c.execute(
+            "SELECT status, created_at, updated_at, claimed_at FROM dispatcher_items "
+            "WHERE demand_id=? AND card_id=? ORDER BY created_at, rowid", (demand_id, cid)).fetchall()
+        if not items:
+            queue_wait = None
+            row_missing["queue_wait_s"] = (
+                "sem registros em dispatcher_items (fila não instrumentada para o card)")
+        else:
+            queue_had_rows = True
+            waits: list = []
+            unmeasured: list = []
+            for it in items:
+                if it["claimed_at"] is not None:
+                    waits.append(max(0.0, it["claimed_at"] - it["created_at"]))
+                elif it["status"] in ("queued", "claimed") and it["updated_at"] is not None:
+                    waits.append(max(0.0, it["updated_at"] - it["created_at"]))
+                else:
+                    unmeasured.append(str(it["status"]))
+            if waits:
+                queue_wait = sum(waits)
+                queue_vals.append(queue_wait)
+            else:
+                queue_wait = None
+                row_missing["queue_wait_s"] = (
+                    "dispatcher_items sem claimed_at/updated_at para medir fila (status: "
+                    + ", ".join(sorted(set(unmeasured))) + ")")
+
+        # execution: first dev transition -> done transition
+        start_at = _card_execution_start(c, demand_id, cid)
+        if done_at is None or start_at is None:
+            execution = None
+            if done_at is None:
+                row_missing["execution_s"] = (
+                    "card sem transição para done em transitions (execução não concluída)")
+            else:
+                row_missing["execution_s"] = (
+                    "card sem transições de coluna em transitions (início de execução ausente)")
+        else:
+            execution = max(0.0, done_at - start_at)
+            exec_vals.append(execution)
+
+        # human wait has no card_id in the schema: measured at demand level only
+        row_missing["human_wait_s"] = "decisões/documentos sem card_id (espera humana só por demanda)"
+        cards[cid] = {
+            "card_id": cid, "title": card["title"], "assignee": card["assignee"],
+            "column": card["column_name"], "created_at": card["created_at"], "done_at": done_at,
+            "dependency_wait_s": dep_wait, "queue_wait_s": queue_wait,
+            "execution_s": execution, "human_wait_s": None,
+            "missing": dict(missing, **row_missing),
+        }
+
+    human_wait = _human_wait_s(store, demand_id)
+    human_missing = None if human_wait is not None else (
+        "sem decisões do operador com documento versionado em documents/decisions "
+        "para medir espera humana")
+    cycle = None
+    cycle_missing = "demanda sem closed_at em demands (ciclo não concluído)"
+    if demand is not None and demand["closed_at"] is not None:
+        cycle = max(0.0, demand["closed_at"] - demand["created_at"])
+        cycle_missing = None
+
+    if cards_rows:
+        if not dep_had_rows:
+            dep_stage = {"value": None, "cards": 0,
+                         "missing": "sem registros em card_deps para os cards da demanda "
+                                    "(espera por dependência não instrumentada)"}
+        elif not dep_vals:
+            dep_stage = {"value": None, "cards": 0,
+                         "missing": "dependências em card_deps sem transição para done em transitions"}
+        else:
+            dep_stage = {"value": sum(dep_vals), "cards": len(dep_vals), "missing": None}
+        if not queue_had_rows:
+            queue_stage = {"value": None, "cards": 0,
+                           "missing": "sem registros em dispatcher_items para os cards da demanda "
+                                      "(fila não instrumentada)"}
+        elif not queue_vals:
+            queue_stage = {"value": None, "cards": 0,
+                           "missing": "dispatcher_items sem claimed_at/updated_at para medir espera em fila"}
+        else:
+            queue_stage = {"value": sum(queue_vals), "cards": len(queue_vals), "missing": None}
+        if not exec_vals:
+            exec_stage = {"value": None, "cards": 0,
+                          "missing": "nenhum card com transição dev→done em transitions"}
+        else:
+            exec_stage = {"value": sum(exec_vals), "cards": len(exec_vals), "missing": None}
+    else:
+        no_cards = "sem cards (task/subtask) na demanda para medir o funil"
+        dep_stage = {"value": None, "cards": 0, "missing": no_cards}
+        queue_stage = {"value": None, "cards": 0, "missing": no_cards}
+        exec_stage = {"value": None, "cards": 0, "missing": no_cards}
+
+    return {
+        "cards": cards,
+        "demand": {
+            "cycle_s": cycle,
+            "cycle_missing": cycle_missing,
+            "human_wait_s": human_wait,
+            "stages": {
+                "dependency_wait_s": dep_stage,
+                "queue_wait_s": queue_stage,
+                "execution_s": exec_stage,
+                "human_wait_s": {"value": human_wait, "cards": 0, "missing": human_missing},
+            },
+        },
+    }
+
+
+def _token_totals(i, o, cr, cw) -> dict:
+    return {"input": int(i or 0), "output": int(o or 0),
+            "cache_read": int(cr or 0), "cache_write": int(cw or 0)}
+
+
+def _tokens_total(tokens: dict) -> int:
+    return sum(int(tokens.get(k) or 0) for k in PRICE_CLASSES)
+
+
+def _estimate_cost(tokens: dict, table: dict | None) -> tuple:
+    """(cost, missing reason): tokens x price from the local table; no table => (None, reason)."""
+    if table is None:
+        return None, "tabela de preços ausente em meta (metrics.price_table); nenhum preço default é usado"
+    prices = table.get("prices") or {}
+    used = [cls for cls in PRICE_CLASSES if int(tokens.get(cls) or 0) > 0]
+    lacking = [cls for cls in used if cls not in prices]
+    if lacking:
+        return None, "classe(s) de token sem preço na tabela local: " + ", ".join(lacking)
+    cost = sum(float(tokens.get(cls) or 0) * float(prices[cls]) / PRICE_UNIT
+               for cls in PRICE_CLASSES if cls in prices)
+    return cost, None
+
+
+def compute_estimated_cost(store: Store, demand_id: str) -> dict:
+    """Estimated cost (#100) per card and per member: tokens x LOCAL dated price table in meta.
+
+    Always labelled 'estimado' with the table date; no hardcoded default prices (no table =>
+    None and '—' naming the missing price table). Tokens come from the runs table.
+    """
+    c = store.conn
+    table = get_price_table(store)
+    table_missing = None if table is not None else (
+        "tabela de preços ausente em meta (metrics.price_table); nenhum preço default é usado")
+    member_rows = c.execute(
+        "SELECT agent, coalesce(sum(input_tokens),0) i, coalesce(sum(output_tokens),0) o, "
+        "coalesce(sum(cache_read),0) cr, coalesce(sum(cache_write),0) cw, count(*) n "
+        "FROM runs WHERE demand_id=? GROUP BY agent ORDER BY agent", (demand_id,)).fetchall()
+    card_rows = c.execute(
+        "SELECT card_id, coalesce(sum(input_tokens),0) i, coalesce(sum(output_tokens),0) o, "
+        "coalesce(sum(cache_read),0) cr, coalesce(sum(cache_write),0) cw, count(*) n "
+        "FROM runs WHERE demand_id=? AND card_id IS NOT NULL GROUP BY card_id ORDER BY card_id",
+        (demand_id,)).fetchall()
+    null_card = c.execute(
+        "SELECT count(*) n, coalesce(sum(input_tokens),0) i, coalesce(sum(output_tokens),0) o, "
+        "coalesce(sum(cache_read),0) cr, coalesce(sum(cache_write),0) cw "
+        "FROM runs WHERE demand_id=? AND card_id IS NULL", (demand_id,)).fetchone()
+    runs_missing = None if member_rows else (
+        "sem execuções (runs) registradas para calcular tokens e custo estimado")
+
+    by_member: dict = {}
+    for r in member_rows:
+        tok = _token_totals(r["i"], r["o"], r["cr"], r["cw"])
+        cost, missing = _estimate_cost(tok, table)
+        by_member[r["agent"]] = {"agent": r["agent"], "calls": int(r["n"]), "tokens": tok,
+                                 "total_tokens": _tokens_total(tok), "cost": cost, "missing": missing}
+
+    by_card: dict = {}
+    for r in card_rows:
+        cid = r["card_id"]
+        tok = _token_totals(r["i"], r["o"], r["cr"], r["cw"])
+        cost, missing = _estimate_cost(tok, table)
+        card = c.execute("SELECT title, assignee FROM cards WHERE id=? AND demand_id=?",
+                         (cid, demand_id)).fetchone()
+        by_card[cid] = {"card_id": cid, "title": card["title"] if card else None,
+                        "assignee": card["assignee"] if card else None,
+                        "calls": int(r["n"]), "tokens": tok, "total_tokens": _tokens_total(tok),
+                        "cost": cost, "missing": missing}
+
+    unattributed = None
+    if null_card is not None and int(null_card["n"] or 0) > 0:
+        tok = _token_totals(null_card["i"], null_card["o"], null_card["cr"], null_card["cw"])
+        cost, missing = _estimate_cost(tok, table)
+        unattributed = {"calls": int(null_card["n"]), "tokens": tok, "total_tokens": _tokens_total(tok),
+                        "cost": cost, "missing": missing}
+    card_missing = None
+    if runs_missing is None and not by_card:
+        card_missing = "nenhuma execução (runs) com card_id para custo estimado por card"
+
+    total_tokens = sum(v["total_tokens"] for v in by_member.values()) if by_member else None
+    total_cost = None
+    total_missing = None
+    if table is None:
+        total_missing = table_missing
+    elif runs_missing is not None:
+        total_missing = runs_missing
+    else:
+        costs = [v["cost"] for v in by_member.values()]
+        if any(v is None for v in costs):
+            reasons = [v["missing"] for v in by_member.values() if v["missing"]]
+            total_missing = "; ".join(dict.fromkeys(reasons)) or "custo incompleto: execuções sem preço"
+        else:
+            total_cost = sum(costs)
+
+    return {
+        "label": "estimado",
+        "table_date": table["date"] if table else None,
+        "currency": table.get("currency") if table else None,
+        "price_unit": "por 1M tokens",
+        "prices": table["prices"] if table else {},
+        "table_missing": table_missing,
+        "runs_missing": runs_missing,
+        "card_missing": card_missing,
+        "by_card": by_card,
+        "by_member": by_member,
+        "unattributed": unattributed,
+        "total_tokens": total_tokens,
+        "total_cost": total_cost,
+        "total_missing": total_missing,
+    }
+
+
 def compute(store: Store, demand_id: str) -> dict:
     c = store.conn
     d = c.execute("SELECT * FROM demands WHERE id=?", (demand_id,)).fetchone()
@@ -894,6 +1252,8 @@ def compute(store: Store, demand_id: str) -> dict:
         "metrics": metrics,
         "excluded_from_metrics": metrics["excluded"],
         "excluded_reasons": metrics["excluded_reasons"],
+        "flow_funnel": compute_flow_funnel(store, demand_id),
+        "estimated_cost": compute_estimated_cost(store, demand_id),
     }
 
 
@@ -1305,10 +1665,126 @@ def _fmt(v) -> str:
     return str(v)
 
 
+def _md(value) -> str:
+    """Escape DB text for Markdown cells: HTML entities plus pipes/newlines neutralized."""
+    if value is None:
+        return DASH
+    return escape(str(value), quote=False).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def _fmt_cost(value) -> str:
+    if value is None:
+        return DASH
+    return f"{float(value):.6f}"
+
+
+def _flow_funnel_markdown(flow: dict) -> list:
+    """pt-BR Markdown block for the #92 flow funnel (per demand and per card)."""
+    if not flow:
+        return []
+    out: list = ["", "### Funil de fluxo (por card e demanda)", "",
+                 "| Estágio (demanda) | Segundos | Falta instrumentar |", "|---|---|---|"]
+    demand = flow.get("demand") or {}
+    stages = demand.get("stages") or {}
+    for key, label in FLOW_STAGE_LABELS:
+        st = stages.get(key) or {}
+        out.append(f"| {label} | {_fmt(st.get('value'))} | {_md(st.get('missing') or '')} |")
+    out += ["", "| Card | Título | Responsável | Dependência (s) | Fila (s) | Execução (s) | Espera humana (s) | Falta instrumentar |",
+            "|---|---|---|---|---|---|---|---|"]
+    cards = flow.get("cards") or {}
+    if cards:
+        for cid, c in cards.items():
+            notes = "; ".join(v for v in (c.get("missing") or {}).values() if v)
+            out.append("| " + " | ".join([
+                _md(cid), _md(c.get("title") or DASH), _md(c.get("assignee") or DASH),
+                _fmt(c.get("dependency_wait_s")), _fmt(c.get("queue_wait_s")),
+                _fmt(c.get("execution_s")), _fmt(c.get("human_wait_s")),
+                _md(notes) if notes else "",
+            ]) + " |")
+    else:
+        out.append(f"| {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
+    if demand.get("cycle_missing"):
+        out.append(f"- Ciclo da demanda: {DASH} {_md(demand.get('cycle_missing'))}")
+    return out
+
+
+def _estimated_cost_markdown(est: dict) -> list:
+    """pt-BR Markdown block for the #100 estimated cost, always labelled 'estimado' with table date."""
+    out: list = ["", "## Custo estimado (estimado)", ""]
+    if not est:
+        out.append(f"- {DASH} tabela de preços ausente em meta (metrics.price_table)")
+        return out
+    if est.get("table_date"):
+        currency = f" ({_md(est.get('currency'))})" if est.get("currency") else ""
+        out.append(f"- Rótulo: **estimado** · tabela local de preços de {_md(est.get('table_date'))}{currency} · "
+                   f"preço {_md(est.get('price_unit') or 'por 1M tokens')} · não é custo real cobrado.")
+    else:
+        out.append(f"- {DASH} {_md(est.get('table_missing') or 'tabela de preços ausente em meta (metrics.price_table)')}")
+    if est.get("runs_missing"):
+        out.append(f"- {DASH} {_md(est['runs_missing'])}")
+    if est.get("card_missing"):
+        out.append(f"- {DASH} {_md(est['card_missing'])}")
+    out += ["", "### Custo estimado por card", "",
+            "| Card | Título | Responsável | chamadas | entrada | saída | cache leitura | cache escrita | Custo estimado |",
+            "|---|---|---|---|---|---|---|---|---|"]
+    by_card = est.get("by_card") or {}
+    if by_card:
+        for cid, e in by_card.items():
+            t = e.get("tokens") or {}
+            cost_txt = _fmt_cost(e.get("cost"))
+            if e.get("cost") is not None and est.get("currency"):
+                cost_txt += f" {_md(est.get('currency'))}"
+            out.append("| " + " | ".join([
+                _md(cid), _md(e.get("title") or DASH), _md(e.get("assignee") or DASH),
+                str(e.get("calls", 0)), _fmt(t.get("input")), _fmt(t.get("output")),
+                _fmt(t.get("cache_read")), _fmt(t.get("cache_write")), cost_txt,
+            ]) + " |")
+    else:
+        out.append(f"| {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
+    if not est.get("table_missing"):
+        for cid, e in by_card.items():
+            if e.get("missing"):
+                out.append(f"- Card {_md(cid)} sem custo: {DASH} {_md(e['missing'])}")
+    un = est.get("unattributed")
+    if un:
+        out.append(f"- Execuções sem card_id (não atribuídas por card): chamadas={un.get('calls')}, "
+                   f"tokens={_fmt(un.get('total_tokens'))}, custo estimado={_fmt_cost(un.get('cost'))}"
+                   + (f" · {DASH} {_md(un['missing'])}" if un.get("missing") else ""))
+    out += ["", "### Custo estimado por membro", "",
+            "| Membro | chamadas | entrada | saída | cache leitura | cache escrita | Custo estimado |",
+            "|---|---|---|---|---|---|---|"]
+    by_member = est.get("by_member") or {}
+    if by_member:
+        for agent, e in by_member.items():
+            t = e.get("tokens") or {}
+            cost_txt = _fmt_cost(e.get("cost"))
+            if e.get("cost") is not None and est.get("currency"):
+                cost_txt += f" {_md(est.get('currency'))}"
+            out.append("| " + " | ".join([
+                _md(agent), str(e.get("calls", 0)), _fmt(t.get("input")), _fmt(t.get("output")),
+                _fmt(t.get("cache_read")), _fmt(t.get("cache_write")), cost_txt,
+            ]) + " |")
+    else:
+        out.append(f"| {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
+    if not est.get("table_missing"):
+        for agent, e in by_member.items():
+            if e.get("missing"):
+                out.append(f"- Membro {_md(agent)} sem custo: {DASH} {_md(e['missing'])}")
+    total_line = f"- Total estimado: {_fmt_cost(est.get('total_cost'))}"
+    if est.get("total_cost") is not None and est.get("currency"):
+        total_line += f" {_md(est.get('currency'))}"
+    if est.get("table_date"):
+        total_line += f" (estimado; tabela de {_md(est.get('table_date'))})"
+    out.append(total_line)
+    if est.get("total_missing"):
+        out.append(f"- {DASH} {_md(est['total_missing'])}")
+    return out
+
+
 def render_markdown(data: dict) -> str:
     d = data["demand"]
-    out = [f"# Cycle report — {d['title'] or DASH}", "",
-           f"- Demand: `{d['id']}` · track: {_fmt(d['track'])} · status: {_fmt(d['status'])}",
+    out = [f"# Cycle report — {_md(d['title'] or DASH)}", "",
+           f"- Demand: `{_md(d['id'])}` · track: {_md(_fmt(d['track']))} · status: {_md(_fmt(d['status']))}",
            f"- Decisions taken by proxy (not by the operator): {data['by_proxy_decisions']}", "",
            "## Flow", "", "| Phase | Seconds |", "|---|---|"]
     for k, v in (data["phase_durations_s"] or {}).items():
@@ -1318,19 +1794,21 @@ def render_markdown(data: dict) -> str:
     out += ["", f"- Human wait at gates (s): {_fmt(data['human_wait_s'])}",
             f"- Dev ↔ QA loops: {data['dev_qa_loops']}", f"- Security returns to dev: {data['security_returns']}",
             f"- First-pass yield in QA: {_fmt(data['fpy'])}",
-            f"- Operational failures (crash/limit/timeout): {_fmt(data['operational_failures'])} · Quality failures (rework): {_fmt(data['quality_failures'])}",
-            "", "## Verified claims", "", "| Agent | verified | contradicted | unverifiable | no_evidence | unchecked |",
+            f"- Operational failures (crash/limit/timeout): {_fmt(data['operational_failures'])} · Quality failures (rework): {_fmt(data['quality_failures'])}"]
+    out += _flow_funnel_markdown(data.get("flow_funnel") or {})
+    out += ["", "## Verified claims", "", "| Agent | verified | contradicted | unverifiable | no_evidence | unchecked |",
             "|---|---|---|---|---|---|"]
     for agent, v in (data["claims"] or {}).items():
-        out.append(f"| {agent} | " + " | ".join(str(v.get(k, 0)) for k in
+        out.append(f"| {_md(agent)} | " + " | ".join(str(v.get(k, 0)) for k in
                                                ("verified", "contradicted", "unverifiable", "no_evidence", "unchecked")) + " |")
     if not data["claims"]:
         out.append(f"| {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
     out += ["", "## Tokens", "", "| Agent | calls | input | output | cache read | cache write |", "|---|---|---|---|---|---|"]
     for agent, v in (data["tokens"] or {}).items():
-        out.append(f"| {agent} | {v['calls']} | {_fmt(v['input'])} | {_fmt(v['output'])} | {_fmt(v['cache_read'])} | {_fmt(v['cache_write'])} |")
+        out.append(f"| {_md(agent)} | {v['calls']} | {_fmt(v['input'])} | {_fmt(v['output'])} | {_fmt(v['cache_read'])} | {_fmt(v['cache_write'])} |")
     if not data["tokens"]:
         out.append(f"| {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
+    out += _estimated_cost_markdown(data.get("estimated_cost") or {})
     out += _metrics_markdown(data.get("metrics") or {})
     learning = data.get("learning") or {}
     out += ["", "## Learning opportunities", ""]
@@ -1343,7 +1821,9 @@ def render_markdown(data: dict) -> str:
             "- Every number above is computed by code from the Now U See Me database; no model estimates numbers.",
             "- `—` means there is no data, not zero.",
             "- Verified claims only cover statements the agents registered; unregistered statements are not measured.",
-            "- Production metrics (deploys, incidents) are out of the kit's reach: the flow ends at ready-for-merge."]
+            "- Production metrics (deploys, incidents) are out of the kit's reach: the flow ends at ready-for-merge.",
+            "- Flow funnel stages come from card_deps, dispatcher_items, transitions, documents and decisions only; missing instrumentation renders as `—` naming the missing source.",
+            "- Estimated cost is always 'estimado': tokens from runs x a LOCAL dated price table in meta; no default prices (missing table renders as `—`)."]
     return "\n".join(out) + "\n"
 
 
@@ -1388,18 +1868,18 @@ def _metrics_markdown(m: dict) -> list:
     if not m:
         return out
     if m.get("excluded"):
-        out += ["", "## Métricas", "", f"- Demanda excluída das métricas: {', '.join(m.get('excluded_reasons') or [])}"]
+        out += ["", "## Métricas", "", f"- Demanda excluída das métricas: {_md(', '.join(m.get('excluded_reasons') or []))}"]
     out += ["", "## DORA adaptado (5 métricas)", "", "| Métrica | Valor | Status | Falta instrumentar |", "|---|---|---|---|"]
     for e in m.get("dora") or []:
         val = _fmt_metric_value(e.get("value"), e.get("unit") or "")
-        out.append(f"| {e.get('label')} | {val} | {e.get('band_status') or e.get('status')} | {e.get('missing') or ''} |")
+        out.append(f"| {_md(e.get('label'))} | {val} | {_md(e.get('band_status') or e.get('status'))} | {_md(e.get('missing') or '')} |")
     out += ["", "## SPACE adaptado", "", "| Dimensão | Valor | Falta instrumentar |", "|---|---|---|"]
     for e in m.get("space") or []:
         if e.get("status") == "ok" and isinstance(e.get("value"), dict):
             val = "; ".join(f"{k}={_fmt(v)}" for k, v in e["value"].items())
         else:
             val = DASH
-        out.append(f"| {e.get('label')} | {val} | {e.get('missing') or ''} |")
+        out.append(f"| {_md(e.get('label'))} | {_md(val)} | {_md(e.get('missing') or '')} |")
     out += ["", "## Percentis de tempo de ciclo (p50/p80/p90/p95)", ""]
     pct = m.get("percentiles") or {}
     for scope_name, scope_key in (("Fase", "phase"), ("Agente", "agent")):
@@ -1408,14 +1888,14 @@ def _metrics_markdown(m: dict) -> list:
         if rows:
             for name, v in rows.items():
                 label = PHASE_LABELS.get(name, name) if scope_key == "phase" else name
-                out.append(f"| {label} | {v['n']} | {_fmt(v['p50'])} | {_fmt(v['p80'])} | {_fmt(v['p90'])} | {_fmt(v['p95'])} |")
+                out.append(f"| {_md(label)} | {v['n']} | {_fmt(v['p50'])} | {_fmt(v['p80'])} | {_fmt(v['p90'])} | {_fmt(v['p95'])} |")
         else:
             out.append(f"| {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
         out.append("")
     trend = m.get("trend") or {}
     out += ["## Tendência diária e 7 dias", ""]
     if trend.get("missing"):
-        out.append(f"- {trend['missing']}")
+        out.append(f"- {_md(trend['missing'])}")
     else:
         out += ["| Data (UTC) | Entregas | Retrabalho |", "|---|---|---|"]
         for day in trend.get("daily") or []:
@@ -1434,30 +1914,30 @@ def _metrics_markdown(m: dict) -> list:
     est = m.get("estimate_vs_actual") or {}
     out += ["", "## Estimativa x realizado", ""]
     if est.get("missing"):
-        out.append(f"- {est['missing']}")
+        out.append(f"- {_md(est['missing'])}")
     else:
         out += ["| Classe | n | Mediana real (s) | Meta (s) | Razão | Veredito |", "|---|---|---|---|---|---|"]
         for cls, v in (est.get("classes") or {}).items():
-            out.append(f"| {cls} | {v['n']} | {_fmt(v['median_actual_s'])} | {_fmt(v['target_s'])} | "
-                       f"{_fmt(v['ratio'])} | {v['verdict']} |")
+            out.append(f"| {_md(cls)} | {v['n']} | {_fmt(v['median_actual_s'])} | {_fmt(v['target_s'])} | "
+                       f"{_fmt(v['ratio'])} | {_md(v['verdict'])} |")
     sc = m.get("scout_vs_diff") or {}
     out += ["", "## Previsto pelo scout x diff real", ""]
     if not sc.get("available"):
-        out.append(f"- {sc.get('missing') or DASH}")
+        out.append(f"- {_md(sc.get('missing') or DASH)}")
     else:
         out += [f"- Precisão: {_fmt(sc.get('precision'))} · Recall: {_fmt(sc.get('recall'))}",
-                f"- Casados: {', '.join(sc.get('matched') or []) or DASH}",
-                f"- Previstos ausentes no diff: {', '.join(sc.get('missing_in_actual') or []) or DASH}",
-                f"- Inesperados no diff: {', '.join(sc.get('unexpected') or []) or DASH}"]
+                f"- Casados: {_md(', '.join(sc.get('matched') or []) or DASH)}",
+                f"- Previstos ausentes no diff: {_md(', '.join(sc.get('missing_in_actual') or []) or DASH)}",
+                f"- Inesperados no diff: {_md(', '.join(sc.get('unexpected') or []) or DASH)}"]
     lt = m.get("lead_tail") or {}
     out += ["", "## Diagnóstico de cauda de lead time", ""]
     if lt.get("missing"):
-        out.append(f"- {lt['missing']}")
+        out.append(f"- {_md(lt['missing'])}")
     for line in lt.get("narrative") or []:
-        out.append(f"- {line}")
+        out.append(f"- {_md(line)}")
     out += ["", "## Glossário com fórmula", ""]
     for item in m.get("glossary") or []:
-        out.append(f"- **{item['term']}**: {item['formula']}")
+        out.append(f"- **{_md(item['term'])}**: {_md(item['formula'])}")
     return out
 
 
@@ -1721,6 +2201,140 @@ def _metrics_sections_html(m: dict) -> str:
     return "".join(sections)
 
 
+def _flow_funnel_html(flow: dict) -> str:
+    """Self-contained HTML for the #92 flow funnel; every DB text is escaped."""
+    if not flow:
+        return ""
+    demand = flow.get("demand") or {}
+    stages = demand.get("stages") or {}
+    stage_rows = ""
+    for key, label in FLOW_STAGE_LABELS:
+        st = stages.get(key) or {}
+        stage_rows += (f'<tr><td>{_esc(label)}</td><td class="num">{_fmt_html(st.get("value"))}</td>'
+                       f'<td class="missing">{_esc(st.get("missing")) if st.get("missing") else DASH}</td></tr>')
+    card_rows = ""
+    for cid, c in (flow.get("cards") or {}).items():
+        notes = "; ".join(v for v in (c.get("missing") or {}).values() if v)
+        card_rows += (
+            f'<tr><td>{_esc(cid)}</td><td>{_esc(c.get("title") or DASH)}</td>'
+            f'<td>{_esc(c.get("assignee") or DASH)}</td>'
+            f'<td class="num">{_fmt_html(c.get("dependency_wait_s"))}</td>'
+            f'<td class="num">{_fmt_html(c.get("queue_wait_s"))}</td>'
+            f'<td class="num">{_fmt_html(c.get("execution_s"))}</td>'
+            f'<td class="num">{_fmt_html(c.get("human_wait_s"))}</td>'
+            f'<td class="missing">{_esc(notes) if notes else DASH}</td></tr>')
+    if not card_rows:
+        card_rows = "<tr>" + "".join(f"<td>{DASH}</td>" for _ in range(8)) + "</tr>"
+    cycle_line = ""
+    if demand.get("cycle_missing"):
+        cycle_line = f'<p class="notes">Ciclo da demanda: {DASH} {_esc(demand.get("cycle_missing"))}</p>'
+    return f"""
+    <h3>Funil de fluxo (por card e demanda)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Estágio (demanda)</th><th class="num">Segundos</th><th>Falta instrumentar</th></tr></thead>
+        <tbody>{stage_rows}</tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Card</th><th>Título</th><th>Responsável</th>
+          <th class="num">Dependência (s)</th><th class="num">Fila (s)</th>
+          <th class="num">Execução (s)</th><th class="num">Espera humana (s)</th>
+          <th>Falta instrumentar</th></tr></thead>
+        <tbody>{card_rows}</tbody>
+      </table>
+    </div>{cycle_line}"""
+
+
+def _estimated_cost_html(est: dict) -> str:
+    """Self-contained HTML for the #100 estimated cost, always labelled 'estimado' with table date."""
+    if not est:
+        return f'<p class="notes">{DASH} tabela de preços ausente em meta (metrics.price_table)</p>'
+    if est.get("table_date"):
+        cur = f" ({_esc(est.get('currency'))})" if est.get("currency") else ""
+        header = (f'<p class="notes"><strong>{_esc(est.get("label") or "estimado")}</strong> · '
+                  f'tabela local de preços de {_esc(est.get("table_date"))}{cur} · '
+                  f'preço {_esc(est.get("price_unit") or "por 1M tokens")} · não é custo real cobrado.</p>')
+    else:
+        header = (f'<p class="notes">{DASH} {_esc(est.get("table_missing") or "tabela de preços ausente em meta (metrics.price_table)")}</p>')
+
+    def cost_text(e) -> str:
+        cost = _fmt_cost(e.get("cost"))
+        if e.get("cost") is not None and est.get("currency"):
+            cost += " " + str(est.get("currency"))
+        return _esc(cost)
+
+    card_rows = ""
+    for cid, e in (est.get("by_card") or {}).items():
+        t = e.get("tokens") or {}
+        card_rows += (
+            f'<tr><td>{_esc(cid)}</td><td>{_esc(e.get("title") or DASH)}</td>'
+            f'<td>{_esc(e.get("assignee") or DASH)}</td>'
+            f'<td class="num">{_esc(e.get("calls", 0))}</td>'
+            f'<td class="num">{_fmt_html(t.get("input"))}</td><td class="num">{_fmt_html(t.get("output"))}</td>'
+            f'<td class="num">{_fmt_html(t.get("cache_read"))}</td><td class="num">{_fmt_html(t.get("cache_write"))}</td>'
+            f'<td class="num">{cost_text(e)}</td></tr>')
+    if not card_rows:
+        card_rows = "<tr>" + "".join(f"<td>{DASH}</td>" for _ in range(9)) + "</tr>"
+    member_rows = ""
+    for agent, e in (est.get("by_member") or {}).items():
+        t = e.get("tokens") or {}
+        member_rows += (
+            f'<tr><td>{_esc(agent)}</td><td class="num">{_esc(e.get("calls", 0))}</td>'
+            f'<td class="num">{_fmt_html(t.get("input"))}</td><td class="num">{_fmt_html(t.get("output"))}</td>'
+            f'<td class="num">{_fmt_html(t.get("cache_read"))}</td><td class="num">{_fmt_html(t.get("cache_write"))}</td>'
+            f'<td class="num">{cost_text(e)}</td></tr>')
+    if not member_rows:
+        member_rows = "<tr>" + "".join(f"<td>{DASH}</td>" for _ in range(7)) + "</tr>"
+
+    notes: list = []
+    if est.get("runs_missing"):
+        notes.append(f'<li>{DASH} {_esc(est["runs_missing"])}</li>')
+    if est.get("card_missing"):
+        notes.append(f'<li>{DASH} {_esc(est["card_missing"])}</li>')
+    if not est.get("table_missing"):
+        for cid, e in (est.get("by_card") or {}).items():
+            if e.get("missing"):
+                notes.append(f'<li>Card {_esc(cid)} sem custo: {DASH} {_esc(e["missing"])}</li>')
+        for agent, e in (est.get("by_member") or {}).items():
+            if e.get("missing"):
+                notes.append(f'<li>Membro {_esc(agent)} sem custo: {DASH} {_esc(e["missing"])}</li>')
+    un = est.get("unattributed")
+    if un:
+        notes.append(f'<li>Execuções sem card_id (não atribuídas por card): chamadas={_esc(un.get("calls"))}, '
+                     f'tokens={_fmt_html(un.get("total_tokens"))}, custo estimado={_esc(_fmt_cost(un.get("cost")))}'
+                     + (f' · {DASH} {_esc(un.get("missing"))}' if un.get("missing") else '') + '</li>')
+    total = _fmt_cost(est.get("total_cost"))
+    if est.get("total_cost") is not None and est.get("currency"):
+        total += " " + str(est.get("currency"))
+    table_note = f" (estimado; tabela de {_esc(est.get('table_date'))})" if est.get("table_date") else ""
+    total_item = f'<li><span>Total estimado{table_note}</span><strong class="num">{_esc(total)}</strong></li>'
+    if est.get("total_missing"):
+        notes.append(f'<li>{DASH} {_esc(est["total_missing"])}</li>')
+    notes_html = f'<ul class="notes">{"".join(notes)}</ul>' if notes else ""
+    return f"""{header}
+    <ul class="metrics">{total_item}</ul>
+    <h3>Custo estimado por card</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Card</th><th>Título</th><th>Responsável</th><th class="num">chamadas</th>
+          <th class="num">entrada</th><th class="num">saída</th><th class="num">cache leitura</th>
+          <th class="num">cache escrita</th><th class="num">Custo estimado</th></tr></thead>
+        <tbody>{card_rows}</tbody>
+      </table>
+    </div>
+    <h3>Custo estimado por membro</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Membro</th><th class="num">chamadas</th><th class="num">entrada</th>
+          <th class="num">saída</th><th class="num">cache leitura</th><th class="num">cache escrita</th>
+          <th class="num">Custo estimado</th></tr></thead>
+        <tbody>{member_rows}</tbody>
+      </table>
+    </div>{notes_html}"""
+
+
 def render_html(data: dict) -> str:
     """Self-contained HTML5 page in pt-BR with the same sections as render_markdown."""
     d = data["demand"]
@@ -1773,6 +2387,8 @@ def render_html(data: dict) -> str:
         learning_html += f"<h3>{_esc(label)}</h3><ul class=\"notes\">{entries}</ul>"
 
     metrics_html = _metrics_sections_html(data.get("metrics") or {})
+    funnel_html = _flow_funnel_html(data.get("flow_funnel") or {})
+    estimated_cost_html = _estimated_cost_html(data.get("estimated_cost") or {})
 
     return f"""<!doctype html>
 <html lang="pt-BR">
@@ -1848,7 +2464,7 @@ def render_html(data: dict) -> str:
       </table>
     </div>
     <h3>Métricas</h3>
-    <ul class="metrics">{metric_items}</ul>
+    <ul class="metrics">{metric_items}</ul>{funnel_html}
   </section>
 {metrics_html}
   <section class="card">
@@ -1869,6 +2485,10 @@ def render_html(data: dict) -> str:
         <tbody>{token_rows}</tbody>
       </table>
     </div>
+  </section>
+  <section class="card">
+    <h2>Custo estimado (estimado)</h2>
+    {estimated_cost_html}
   </section>
   <section class="card">
     <h2>Oportunidades de aprendizado</h2>
