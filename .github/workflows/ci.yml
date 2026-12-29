@@ -44,7 +44,7 @@ jobs:
           git config user.email ci@example.invalid
           git add -f "$n"
           git commit -q -m "ci debug: failing test output"
-          git push origin "HEAD:refs/heads/ci-log-${{ matrix.os }}-${{ matrix.python }}"
+          git push -f origin "HEAD:refs/heads/ci-log-${{ matrix.os }}-${{ matrix.python }}"
       - name: Build sdist/wheel
         run: |
           python -m pip install --upgrade build

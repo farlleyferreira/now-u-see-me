@@ -608,13 +608,14 @@ def _alive(info: dict) -> bool:
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 
 
-def _spawn_detached(cmd: list, env: dict, kw: dict, popen=subprocess.Popen):
+def _spawn_detached(cmd: list, env: dict, kw: dict, popen=None):
     """Start the board so it outlives whoever asked for it.
 
     On Windows, agents, MCP servers and terminal tools often run inside a job object that kills every process
     in it when the job closes; DETACHED_PROCESS alone does not leave the job, so the board died with the agent
     or MCP server that started it. Break away from the job when the job allows it; otherwise start normally.
     """
+    popen = popen or subprocess.Popen  # looked up at call time: a test (or a runtime) can replace subprocess.Popen
     if os.name == "nt":
         try:
             return popen(cmd, env=env, **dict(kw, creationflags=kw.get("creationflags", 0) | CREATE_BREAKAWAY_FROM_JOB))

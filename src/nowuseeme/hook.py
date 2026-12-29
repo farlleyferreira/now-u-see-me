@@ -270,11 +270,17 @@ def _scratch_ok(p: Path) -> bool:
     return s == c + 1
 
 
+_WIN_ABS = re.compile(r"^[A-Za-z]:[\\/]|^\\\\")
+
+
 def _write_violation(path: str, cwd: str | None) -> bool:
     if not path:
         return False
     if _touches_data_dir_raw(path) or _HERMES_FILES.search(path):
         return True
+    if os.name != "nt" and _WIN_ABS.match(path):
+        # A Windows absolute path is not inside a POSIX project: same rule as any other outside path.
+        return not _scratch_ok(Path(path))
     if not cwd:
         return False
     try:

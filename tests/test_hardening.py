@@ -194,6 +194,14 @@ class BoardDetachTest(unittest.TestCase):
         self.assertEqual(calls[1], 8)
 
 
+    def test_spawn_looks_up_subprocess_popen_at_call_time(self):
+        from nowuseeme import board
+        with mock.patch.object(board.os, "name", "posix"), \
+                mock.patch.object(board.subprocess, "Popen", return_value="proc") as popen:
+            self.assertEqual(board._spawn_detached(["x"], {}, {}), "proc")
+            popen.assert_called_once()
+
+
 class WindowsAclParsingTest(unittest.TestCase):
     """FINDING-L11: account names with spaces are parsed whole and matched exactly."""
 
