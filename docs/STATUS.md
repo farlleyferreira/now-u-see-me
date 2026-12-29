@@ -3,27 +3,23 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
-## Estado atual (2026-12-29) — v1.0: execução concluída, aguardando aprovações do operador
+## Estado atual (2026-12-29) — v1.0: ciclo FECHADO (`ready_for_merge`)
 
-Branch `nusm/dem_4c45a8fc7d3d` (publicado no GitHub; `main` ainda em `832c350`). Suíte: **736 testes aprovados, 2 pulados**.
+Branch `nusm/dem_4c45a8fc7d3d` publicado no GitHub; `main` ainda em `832c350` (merge é decisão do operador).
+Suíte: **736 testes aprovados, 2 pulados**. Demanda `dem_4c45a8fc7d3d`: **`ready_for_merge`**, 33/33 cards de tarefa
+`done`, gates `prd`, `trd` (v7) e `plan_review` **aprovados pelo operador** (mensagens 523 e 524).
 
-**Demanda `dem_4c45a8fc7d3d`:** fase `execution`, **33/33 cards `done`**, AC-04 verificado (176/176 itens da
-matriz de paridade no escopo = DONE).
+**Afirmações (verificação refeita no HEAD):** 525 verificadas, 7 contraditas, 23 não verificáveis. As 7
+contraditas são afirmações históricas que citam um SHA de 39 dígitos (`912167446b3c6c2580f1a5123059949705150e4`);
+são registro histórico, não defeito aberto.
 
-**Últimos achados fechados (`082d947`, `efafc60`):**
-- L16: reversão de esquema explícita v13→v8 (`Store.downgrade`), sempre após backup com `.sha256`; restauração
-  verificada de ponta a ponta (dump e integridade iguais ao estado anterior) em `tests/test_hardening.py`.
-- METRICS-B-LOW: textos de "ausente" limitados a 10 itens, depois "… e mais N".
-- QA-DONE-PRE: papéis verificados em `add_criterion`/`advance_phase`; em card `done` a QA só fecha critério que
-  já estava aberto (nem cria nem reabre) — `service.add_criterion`/`set_criterion`, `tests/test_qa_done_criterion.py`.
-
-**Pendências que dependem do operador (só ele pode fazer):**
-1. Aprovar o **TRD v6** e o gate **plan_review**. (pulado: foi ativado depois que a demanda já tinha passado da fase).
-   Os dois aparecem no board como gates pendentes, com os botões Aprovar e Rejeitar.
-2. Depois disso: o manager avança `execution → validation → ready_for_merge` e publica o relatório; reexportar
-   os documentos (`now-u-see-me export dem_4c45a8fc7d3d --root .`); merge na `main` e push.
-3. Publicação: tag `vX.Y.Z` dispara `.github/workflows/release.yml` (PyPI via Trusted Publisher, que precisa ser
-   configurado no PyPI pelo operador; o `gh` local não está autenticado).
+**Pendências (dependem do operador):**
+1. Decidir a integração: merge do branch na `main` (com ou sem tag `v1.0.0`). O `pyproject.toml` ainda está em
+   `0.1.0.dev0`; a publicação no PyPI exige Trusted Publisher configurado pelo operador e o `gh` local não está
+   autenticado.
+2. 4 épicos (`EP-03`, `EP-04`, `EP-05`, `EP-07`) aparecem como `planned` no board embora todas as tarefas filhas
+   estejam `done` — inconsistência de exibição; o fechamento automático de épico não pegou esses casos e, fora da
+   fase `execution`, card não se move. Afeta só o board, não o relatório.
 
 **Feito nesta rodada (itens 1–12 pedidos pelo operador):**
 - Correção da QA em card concluído com critério aberto (`761621b`); AC-04 fechado (`crt_8c46fc524bbe`).
