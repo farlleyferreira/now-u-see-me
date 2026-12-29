@@ -45,7 +45,7 @@ def _latest_learning(store: Store, demand_id: str):
         return None
     try:
         return parse_learning(zlib.decompress(row[0]).decode("utf-8"))
-    except (ValueError, UnicodeDecodeError, zlib.error):
+    except (ValueError, TypeError, UnicodeDecodeError, zlib.error):  # FINDING-L13
         return None
 
 PHASE_LABELS = {
@@ -451,7 +451,7 @@ def _evidence_json_rows(store: Store, demand_id: str, kind: str) -> list:
         try:
             raw = zlib.decompress(r["data"]).decode("utf-8")
             out.append(json.loads(raw))
-        except (ValueError, UnicodeDecodeError, zlib.error):
+        except (ValueError, TypeError, UnicodeDecodeError, zlib.error):  # FINDING-L13
             continue
     return out
 
@@ -1285,7 +1285,7 @@ def kit_history(store: Store, demand_id: str | None = None) -> list[dict]:
         raw = row.pop("decisions_json", None)
         try:
             decisions = json.loads(raw) if raw else []
-        except ValueError:
+        except (ValueError, TypeError):  # FINDING-L20: corrupt blobs count as zero, never crash
             decisions = []
         row["has_prd"] = bool(row["has_prd"])
         row["has_trd"] = bool(row["has_trd"])
@@ -1659,7 +1659,7 @@ def render_kit_history(rows: list[dict]) -> str:
     for r in rows:
         has_snap = r.get("snapshot_id") is not None
         lines.append(
-            f"| {r['demand_id']} | {r['title'] or DASH} | {_fmt(r.get('track'))} | {_fmt(r.get('status'))} | "
+            f"| {_md(r['demand_id'])} | {_md(r['title'] or DASH)} | {_fmt(r.get('track'))} | {_fmt(r.get('status'))} | "  # L19
             f"{_fmt(r.get('snapshot_id'))} | {'sim' if r.get('has_prd') else DASH} | "
             f"{'sim' if r.get('has_trd') else DASH} | {'sim' if r.get('has_report') else DASH} | "
             f"{r['decision_count'] if has_snap else DASH} |")
@@ -1824,7 +1824,7 @@ def render_markdown(data: dict) -> str:
     for key, _, en in LEARNING_SECTIONS:
         out.append(f"### {en}")
         items = learning.get(key) or []
-        out += [f"- {item}" for item in items] if items else [f"- {DASH}"]
+        out += [f"- {_md(item)}" for item in items] if items else [f"- {DASH}"]  # FINDING-L14
         out.append("")
     out += ["## Methodology & limitations", "",
             "- Every number above is computed by code from the Now U See Me database; no model estimates numbers.",

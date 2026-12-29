@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import re
 import sqlite3
 import time
 import uuid
@@ -228,6 +229,7 @@ class Store:
     def migrate(self, backup_dir: Path | None = None) -> None:
         current = self.schema_version()
         if current == SCHEMA_VERSION:
+            self._self_heal()
             return
         if current > SCHEMA_VERSION:
             raise RuntimeError(f"database schema v{current} is newer than this version (v{SCHEMA_VERSION})")
@@ -262,6 +264,29 @@ class Store:
                     if is_kit_root(row["root"]):
                         c.execute("UPDATE demands SET is_kit_cycle=1 WHERE project_id=?", (row["id"],))
             c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+
+    def _self_heal(self) -> None:
+        """FINDING-L22: a database already marked at the current version may still miss tables or columns
+        (a migration that ran while the code was being edited). Add whatever is missing; never drop."""
+        tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        sql = resources.files("nowuseeme").joinpath("schema.sql").read_text(encoding="utf-8")
+        wanted = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+(\w+)", sql))
+        missing_cols = []
+        for stmts in _UPGRADES.values():
+            for stmt in stmts:
+                m = re.match(r"ALTER TABLE (\w+) ADD COLUMN (\w+)", stmt)
+                if m and m.group(1) in tables:
+                    cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({m.group(1)})")}
+                    if m.group(2) not in cols:
+                        missing_cols.append(stmt)
+        if not (wanted - tables) and not missing_cols:
+            return
+        with self.write() as c:
+            for stmt in missing_cols:
+                c.execute(stmt)
+            for stmt in sql.split(";"):
+                if stmt.strip():
+                    c.execute(stmt)
 
     def integrity_ok(self) -> bool:
         return self.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

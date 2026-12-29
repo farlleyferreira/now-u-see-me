@@ -33,6 +33,18 @@ def export_dir(project_root: Path, demand_id: str) -> Path:
     return Path(project_root) / "docs" / "now-u-see-me" / demand_id
 
 
+_SAFE_HREF = re.compile(r"^(https?://|mailto:|#|/|\./|\.\./|[A-Za-z0-9_\-][^:]*$)", re.IGNORECASE)
+
+
+def _link(m: re.Match) -> str:
+    """FINDING-M7/L15: only http(s)/mailto/relative links become anchors; javascript:, data: and other
+    schemes are rendered as plain text."""
+    label, url = m.group(1), m.group(2).strip()
+    if _SAFE_HREF.match(url.replace("&amp;", "&")):
+        return f'<a href="{url}">{label}</a>'
+    return f"{label} ({url})"
+
+
 def _inline(text: str) -> str:
     """Apply inline Markdown transforms; HTML-escapes literal text, preserves code spans."""
     parts = re.split(r"(`[^`]+`)", text)
@@ -43,7 +55,7 @@ def _inline(text: str) -> str:
         else:
             s = escape(part)
             # links [text](url) — captures are already HTML-escaped at this point
-            s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', s)
+            s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", _link, s)
             # bold+italic ***
             s = re.sub(r"\*\*\*(.+?)\*\*\*", r"<strong><em>\1</em></strong>", s)
             # bold **
@@ -347,6 +359,7 @@ _ATLAS_DRAWIO_TITLES = {
     "atlas_tech": "Atlas — Dependências Técnicas",
 }
 _DRAWIO_COLS = 2
+_DRAWIO_MAX_BOXES = 1000
 _DRAWIO_BOX_W = 280
 _DRAWIO_BOX_H = 120
 _DRAWIO_GAP_X = 40
@@ -409,6 +422,9 @@ def render_atlas_drawio(kind: str, content: str) -> str:
         raise ValueError(f"unknown atlas kind: {kind}")
     title = _ATLAS_DRAWIO_TITLES[kind]
     entries = _atlas_drawio_entries(kind, content)
+    if len(entries) > _DRAWIO_MAX_BOXES:  # FINDING-L29: bounded diagram size
+        hidden = len(entries) - _DRAWIO_MAX_BOXES
+        entries = entries[:_DRAWIO_MAX_BOXES] + [("…", f"+{hidden} entradas omitidas; veja o .md")]
     if not entries:
         placeholder = "Nenhuma regra registrada." if kind == "atlas_rules" else "Nenhum componente registrado."
         entries = [("—", placeholder)]
@@ -539,11 +555,32 @@ _AGENTS_MD_MARKER_BEGIN = "<!-- BEGIN: nowuseeme-project-context -->"
 _AGENTS_MD_MARKER_END = "<!-- END: nowuseeme-project-context -->"
 
 
+def _md_cell(text) -> str:
+    """FINDING-L34: database text placed inside the AGENTS.md block can never close the block early
+    (HTML comment markers), break a table row ('|', newlines) or carry a secret (mask)."""
+    s = mask(str(text or "")).replace("\r", " ").replace("\n", " ")
+    s = s.replace("<!--", "&lt;!--").replace("-->", "--&gt;").replace("|", "\\|")
+    return s.strip() or "—"
+
+
+def _safe_root(project_root: Path) -> Path:
+    """FINDING-L35/L18/L30: export roots are canonicalized and must be existing directories."""
+    root = Path(project_root).expanduser().resolve()
+    if not root.is_dir():
+        raise ValueError(f"project root is not a directory: {root}")
+    return root
+
+
+def _refuse_symlink(target: Path) -> None:
+    if target.is_symlink():
+        raise ValueError(f"refusing to write through a symlink: {target}")
+
+
 def _project_context_block(store: Store, project_id: str) -> str:
     """Generate the nowuseeme-project-context block content (without the markers themselves)."""
     c = store.conn
     proj = c.execute("SELECT name, root FROM projects WHERE id=?", (project_id,)).fetchone()
-    name = proj["name"] if proj else project_id
+    name = _md_cell(proj["name"] if proj else project_id)
 
     demands = c.execute(
         "SELECT id, title, track, phase, status FROM demands WHERE project_id=? ORDER BY created_at",
@@ -556,8 +593,8 @@ def _project_context_block(store: Store, project_id: str) -> str:
     if demands:
         for d in demands:
             demand_lines.append(
-                f"| `{d['id']}` | {d['title'] or '—'} "
-                f"| {d['track'] or '—'} | {d['phase'] or '—'} | {d['status'] or '—'} |")
+                f"| `{_md_cell(d['id'])}` | {_md_cell(d['title'])} "
+                f"| {_md_cell(d['track'])} | {_md_cell(d['phase'])} | {_md_cell(d['status'])} |")
     else:
         demand_lines.append("| — | Nenhuma demanda | — | — | — |")
 
@@ -609,8 +646,9 @@ def export_agents_md(store: Store, project_id: str, project_root: Path,
     With check=True: return the diff as a string instead of writing; raise ValueError if stale.
     Returns list of human-readable notes.
     """
-    project_root = Path(project_root)
+    project_root = _safe_root(project_root)
     target = project_root / "AGENTS.md"
+    _refuse_symlink(target)
     block_content = _project_context_block(store, project_id)
     new_block = f"{_AGENTS_MD_MARKER_BEGIN}\n{block_content}\n{_AGENTS_MD_MARKER_END}\n"
 
@@ -665,9 +703,10 @@ def export_health(store: Store, project_root: Path, project_id: str | None = Non
     Returns list of Path objects written.
     """
     health_data = report.compute_project_health(store, project_id)
-    out_dir = health_dir(project_root)
+    out_dir = health_dir(_safe_root(project_root))
     out_dir.mkdir(parents=True, exist_ok=True)
     p = out_dir / "health.html"
+    _refuse_symlink(p)
     with open(p, "w", encoding="utf-8", newline="\n") as f:
         f.write(report.render_health_html(health_data))
     return [p]

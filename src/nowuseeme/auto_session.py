@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 # Default global quota for concurrent auto-sessions.
 DEFAULT_MAX_CONCURRENT = 3
+START_TIMEOUT = 30.0  # seconds the board waits for the worker to claim its reservation
 
 # Which agent runs next after each gate is approved.
 # Gates: prd_review, trd_review, summary_review, plan_review
@@ -174,7 +175,7 @@ def dispatch(
         if runner is None and default_runner is None:
             raise RuntimeError("no runner available")
         threading.Thread(target=work, daemon=True).start()
-        return started.result()
+        return started.result(timeout=START_TIMEOUT)  # FINDING-L9: never hang the board's decide call
     except Exception:  # noqa: BLE001
         with store.write() as c:
             c.execute(

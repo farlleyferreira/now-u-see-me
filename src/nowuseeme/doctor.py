@@ -1,6 +1,7 @@
 """`now-u-see-me doctor`: plain-language health checks."""
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -74,12 +75,19 @@ def _gh_merged(stdout: str) -> bool | None:
     return str(data.get("state", "")).upper() == "MERGED" or bool(data.get("mergedAt"))
 
 
+_SAFE_BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
+
+
 def _branch_merged(root: str, branch: str, runner, which) -> bool:
-    """True when the demand branch has a merged MR (gh) or is already an ancestor of main/master (git)."""
+    """True when the demand branch has a merged MR (gh) or is already an ancestor of main/master (git).
+    FINDING-L42: the branch name comes from the database, so anything that could be read as an option
+    (leading '-') or is not a plain ref name is refused before reaching gh/git."""
+    if not _SAFE_BRANCH.match(branch or "") or ".." in branch:
+        return False
     if which("gh"):
         try:
             p = runner(["gh", "pr", "view", branch, "--json", "state,mergedAt"],
-                       capture_output=True, text=True, timeout=15)
+                       capture_output=True, text=True, timeout=15, cwd=str(root))
             if getattr(p, "returncode", 1) == 0:
                 parsed = _gh_merged(getattr(p, "stdout", ""))
                 if parsed is not None:
@@ -90,7 +98,8 @@ def _branch_merged(root: str, branch: str, runner, which) -> bool:
         if branch == base:
             continue
         try:
-            p = runner(["git", "-C", str(root), "merge-base", "--is-ancestor", branch, base],
+            p = runner(["git", "-C", str(root), "merge-base", "--is-ancestor", f"refs/heads/{branch}",
+                        f"refs/heads/{base}"],
                        capture_output=True, text=True, timeout=15)
             if getattr(p, "returncode", 1) == 0:
                 return True
@@ -108,15 +117,15 @@ def _check_stuck_merged(d: Path, runner=None, which=None) -> Check:
     if not db.exists():
         return Check("stuck_merged", True, "no database yet")
     try:
-        con = sqlite3.connect(str(db))
-        con.row_factory = sqlite3.Row
-        rows = con.execute(
-            "SELECT d.id AS demand_id, d.branch, p.root, "
-            "(SELECT count(*) FROM cards c WHERE c.demand_id=d.id AND c.level!='epic' "
-            " AND c.column_name!='done') AS open_cards "
-            "FROM demands d JOIN projects p ON p.id=d.project_id WHERE d.status='open'"
-        ).fetchall()
-        con.close()
+        # FINDING-L43: read-only, and the connection is always closed.
+        with contextlib.closing(sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)) as con:
+            con.row_factory = sqlite3.Row
+            rows = con.execute(
+                "SELECT d.id AS demand_id, d.branch, p.root, "
+                "(SELECT count(*) FROM cards c WHERE c.demand_id=d.id AND c.level!='epic' "
+                " AND c.column_name!='done') AS open_cards "
+                "FROM demands d JOIN projects p ON p.id=d.project_id WHERE d.status='open'"
+            ).fetchall()
     except sqlite3.Error as exc:
         return Check("stuck_merged", True, f"could not inspect demands for merged MRs: {exc}")
     stuck = []
@@ -132,10 +141,27 @@ def _check_stuck_merged(d: Path, runner=None, which=None) -> Check:
 
 
 def _pid_alive(pid: int) -> bool:
+    """Whether a process exists. Never signals it: on Windows ``os.kill(pid, 0)`` would send CTRL_C_EVENT,
+    so the process is opened read-only instead. FINDING-M4: EPERM means it exists but belongs to someone else."""
     if pid <= 0:
         return False
+    if os.name == "nt":
+        import ctypes
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return kernel32.GetLastError() == 5  # ERROR_ACCESS_DENIED: exists, not ours
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
+        return True
+    except PermissionError:
         return True
     except (OSError, ProcessLookupError):
         return False

@@ -30,4 +30,13 @@ def open_service() -> Service:
     journal.replay(store)  # recover anything left by a crash
     cfg = load_config()
     return Service(store, flow.load(), proxy_mode=proxy_mode,
-                   global_wip_limit=int(cfg.get("global_wip_limit", 10)))
+                   global_wip_limit=_wip_limit(cfg.get("global_wip_limit", 10)))
+
+
+def _wip_limit(value, default: int = 10) -> int:
+    """FINDING-M10: a bad config value never crashes the kit nor silently disables the WIP limit."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    return n if 1 <= n <= 100 else default

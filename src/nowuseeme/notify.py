@@ -12,6 +12,7 @@ thread system message; no network).
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -22,6 +23,23 @@ DEFAULT_BATCH_SIZE: int = 3
 CHANNEL_OUTBOX: str = "outbox"
 CHANNELS: tuple[str, ...] = (CHANNEL_OUTBOX,)
 ITEM_KINDS: tuple[str, ...] = ("pending_gate", "blocked_card", "operator_mention")
+MAX_ITEMS_PER_RUN: int = 30  # FINDING-L38: one run never floods the operator
+# FINDING-L38: a real mention is "@operator" as a word, outside quoted lines ("> ...") and code spans.
+_MENTION = re.compile(r"(?<![\w@`])@operator\b")
+
+
+def _mentions_operator(text: str | None, mentions: str | None) -> bool:
+    try:
+        if "operator" in (json.loads(mentions or "[]") or []):
+            return True
+    except (ValueError, TypeError):
+        pass
+    for line in (text or "").splitlines():
+        if line.lstrip().startswith(">"):
+            continue
+        if _MENTION.search(re.sub(r"`[^`]*`", "", line)):
+            return True
+    return False
 
 # Gate-review phases -> gate name (from flows/default.json)
 _GATE_PHASES: dict[str, str] = {
@@ -161,7 +179,7 @@ def scan_pending(store: Store, now_ts: float, sla_hours: float = DEFAULT_SLA_HOU
     #    the same demand.
     # ------------------------------------------------------------------
     mention_rows = conn.execute(
-        "SELECT m.id AS msg_id, m.demand_id, m.created_at "
+        "SELECT m.id AS msg_id, m.demand_id, m.created_at, m.text, m.mentions "
         "FROM messages m "
         "WHERE m.created_at < ? "
         "  AND m.demand_id IS NOT NULL "
@@ -174,6 +192,8 @@ def scan_pending(store: Store, now_ts: float, sla_hours: float = DEFAULT_SLA_HOU
         (cutoff,),
     ).fetchall()
     for row in mention_rows:
+        if not _mentions_operator(row["text"], row["mentions"]):
+            continue
         age_s = now_ts - row["created_at"]
         items.append({
             "item_kind": "operator_mention",
@@ -259,29 +279,37 @@ def send_notification(
         "batch_id": batch_id,
         "sent_at": now_ts,
     }
-    with store.write() as c:
-        inserted = c.execute(
-            "INSERT INTO notifications(id,demand_id,item_kind,item_ref,channel,sent_at,batch_id) "
-            "VALUES(?,?,?,?,?,?,?) ON CONFLICT(item_kind,item_ref) DO NOTHING",
-            (nid, demand_id, item_kind, item_ref, channel, now_ts, batch_id),
-        )
-        if not inserted.rowcount:
-            return None
-        _write_outbox(outbox_dir, nid, payload)
-
-    # Thread system message (best-effort; receipt already committed)
-    if demand_id is not None:
-        try:
-            with store.write() as c:
+    # FINDING-L36/L37: the receipt and the thread message commit together; the outbox file is staged
+    # before the commit and published after it, and a failed publish removes the receipt so a retry
+    # can deliver again. No failure is swallowed and no orphan file is left behind.
+    outbox_dir.mkdir(parents=True, exist_ok=True)
+    final = outbox_dir / f"{nid}.json"
+    staging = outbox_dir / f"{nid}.json.tmp"
+    staging.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        with store.write() as c:
+            inserted = c.execute(
+                "INSERT INTO notifications(id,demand_id,item_kind,item_ref,channel,sent_at,batch_id) "
+                "VALUES(?,?,?,?,?,?,?) ON CONFLICT(item_kind,item_ref) DO NOTHING",
+                (nid, demand_id, item_kind, item_ref, channel, now_ts, batch_id),
+            )
+            if not inserted.rowcount:
+                return None
+            if demand_id is not None:
                 c.execute(
                     "INSERT INTO messages"
                     "(demand_id, author, kind, text, mentions, created_at) "
                     "VALUES (?, 'nusm-notify', 'system', ?, '[]', ?)",
                     (demand_id, description, now_ts),
                 )
-        except Exception:
-            pass
-
+        try:
+            staging.replace(final)
+        except OSError:
+            with store.write() as c:
+                c.execute("DELETE FROM notifications WHERE id=?", (nid,))
+            raise
+    finally:
+        staging.unlink(missing_ok=True)
     return nid
 
 
@@ -309,7 +337,7 @@ def run_watchdog(
     to_notify = [
         item for item in items
         if not already_notified(store, item["item_kind"], item["item_ref"], now_ts, sla_hours)
-    ]
+    ][:MAX_ITEMS_PER_RUN]
     if not to_notify:
         return []
 

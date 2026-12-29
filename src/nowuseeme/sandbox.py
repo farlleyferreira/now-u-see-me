@@ -16,12 +16,37 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
+import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
 
 _PREFIX = "nusm-test-"
+
+
+def _remove_tree(path: Path, attempts: int = 5) -> bool:
+    """FINDING-L32: delete the sandbox, retrying read-only files and brief Windows file locks.
+    Returns False (and says so on stderr) only if the folder really could not be removed."""
+    def _on_error(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
+        except OSError:
+            pass
+
+    for i in range(attempts):
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=_on_error)
+        else:  # pragma: no cover - older Pythons
+            shutil.rmtree(path, onerror=_on_error)
+        if not path.exists():
+            return True
+        time.sleep(0.2 * (i + 1))
+    print(f"now-u-see-me: could not remove sandbox folder {path}; delete it manually", file=sys.stderr)
+    return False
 
 
 class SandboxHome:
@@ -40,7 +65,7 @@ class SandboxHome:
     def __exit__(self, exc_type, exc_val, exc_tb):
         try:
             if self._path and self._path.exists():
-                shutil.rmtree(self._path, ignore_errors=True)
+                _remove_tree(self._path)
         finally:
             if self._prev_nusm_home is None:
                 os.environ.pop("NUSM_HOME", None)

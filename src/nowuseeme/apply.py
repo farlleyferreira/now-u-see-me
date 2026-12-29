@@ -30,6 +30,7 @@ KIND_TABLES = {
     "card_unlock": {"cards", "transitions", "card_audits"},
     "card_retry": {"cards", "transitions", "criteria", "card_audits", "dispatcher_items"},
     "card_verify": {"card_audits"},
+    "project_delete": {"projects", "deletions"},
 }
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 

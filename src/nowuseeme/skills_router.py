@@ -21,8 +21,18 @@ def _load_catalog() -> list[dict]:
     return json.loads(text).get("entries", [])
 
 
+def _safe_rel(path: str) -> str:
+    """FINDING-M2: a catalog path must stay inside skills/ (no absolute paths, no '..')."""
+    p = str(path).replace("\\", "/")
+    parts = [x for x in p.split("/") if x not in ("", ".")]
+    if not parts or p.startswith("/") or ":" in parts[0] or ".." in parts:
+        raise ValueError(f"skill path escapes the skills folder: {path!r}")
+    return "/".join(parts)
+
+
 def _read_skill(path: str) -> str:
     """Read a SKILL.md file by its catalog path (relative to skills/)."""
+    path = _safe_rel(path)
     try:
         ref = importlib.resources.files(_SKILLS_PACKAGE).joinpath(path)
         return ref.read_text(encoding="utf-8")

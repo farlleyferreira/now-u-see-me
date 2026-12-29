@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import time
 
+from .redact import mask
 from .store import Store, new_id
 
 CLAIM_TTL = 300.0
@@ -130,17 +131,18 @@ def complete(
     store: Store,
     item_id: str,
     *,
-    agent: str | None = None,
+    agent: str,
     now: float | None = None,
 ) -> bool:
     """Mark a claimed item done. Refuses an expired claim (it returns to queued) and a claim held
-    by another agent. Promotes the parent when its last child completes."""
+    by another agent (FINDING-L41: ``agent`` is required, so the owner check never gets skipped).
+    Promotes the parent when its last child completes."""
     t = time.time() if now is None else float(now)
     with store.write() as c:
         row = c.execute("SELECT * FROM dispatcher_items WHERE id=?", (item_id,)).fetchone()
         if row is None or row["status"] != "claimed":
             return False
-        if agent is not None and row["claimed_by"] != agent:
+        if row["claimed_by"] != agent:
             return False
         if row["claim_expires_at"] is not None and row["claim_expires_at"] <= t:
             c.execute(
@@ -177,7 +179,7 @@ def fail(
     item_id: str,
     error: str,
     *,
-    agent: str | None = None,
+    agent: str,
     rate_limited: bool = False,
     now: float | None = None,
 ) -> str:
@@ -191,7 +193,7 @@ def fail(
             return ""
         if row["status"] != "claimed":
             return row["status"]
-        if agent is not None and row["claimed_by"] != agent:
+        if row["claimed_by"] != agent:
             return row["status"]
         if row["claim_expires_at"] is not None and row["claim_expires_at"] <= t:
             c.execute(
@@ -210,7 +212,7 @@ def fail(
         c.execute(
             "UPDATE dispatcher_items SET status=?, attempts=?, available_at=?, last_error=?, "
             "claimed_by=NULL, claimed_at=NULL, claim_expires_at=NULL, updated_at=? WHERE id=?",
-            (status, attempts, available_at, error, t, item_id),
+            (status, attempts, available_at, mask(str(error or ""))[:2000], t, item_id),  # FINDING-L40
         )
         return status
 

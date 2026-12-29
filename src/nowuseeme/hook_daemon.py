@@ -20,6 +20,7 @@ from pathlib import Path
 
 PORT = 18766
 IDLE_TIMEOUT = 1800  # 30 minutes in seconds
+MAX_BODY = 1024 * 1024  # 1 MiB: hook payloads are small JSON documents
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +100,14 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._auth():
             self._send_json(401, {"error": "unauthorized"})
             return
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            self._send_json(400, {"error": "bad request"})
+            return
+        if length < 0 or length > MAX_BODY:  # FINDING-M12: bounded body after auth
+            self._send_json(413, {"error": "payload too large"})
+            return
         try:
             body = self.rfile.read(length)
             payload = json.loads(body or b"{}")

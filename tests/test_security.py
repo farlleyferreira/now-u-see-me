@@ -290,12 +290,26 @@ class SecurityFindingSeverityTest(SecurityBase):
         with self.assertRaises(Refused) as cm:
             self.svc.triage_finding(fid, "accepted", "security-agent", accepted_by="", note="x")
         self.assertEqual(cm.exception.code, "acceptance_required")
-        self.svc.triage_finding(fid, "false_positive", "security-agent", note="valor ficticio de teste")
+        # FINDING-L28: clearing a blocking finding needs a note, and evidence unless the operator decides.
+        with self.assertRaises(Refused) as cm:
+            self.svc.triage_finding(fid, "false_positive", "security-agent")
+        self.assertEqual(cm.exception.code, "note_required")
+        with self.assertRaises(Refused) as cm:
+            self.svc.triage_finding(fid, "false_positive", "security-agent", note="valor ficticio de teste")
+        self.assertEqual(cm.exception.code, "missing_evidence")
+        with self.assertRaises(Refused) as cm:
+            self.svc.triage_finding(fid, "redacted", "security-agent", note="removido do codigo")
+        self.assertEqual(cm.exception.code, "missing_evidence")
+        ev = self.svc.add_evidence(self.did, "security_scan", "valor ficticio confirmado", card_id=self.card,
+                                   author="security-agent")
+        self.svc.triage_finding(fid, "false_positive", "security-agent", note="valor ficticio de teste",
+                                evidence_id=ev)
         self.assertEqual(self.store.conn.execute("SELECT status FROM security_findings WHERE id=?",
                                                  (fid,)).fetchone()[0], "false_positive")
-        self.svc.triage_finding(fid, "redacted", "security-agent", note="removido do codigo")
+        self.svc.triage_finding(fid, "redacted", "security-agent", note="removido do codigo", evidence_id=ev)
         self.assertEqual(self.store.conn.execute("SELECT status FROM security_findings WHERE id=?",
                                                  (fid,)).fetchone()[0], "redacted")
+        self.svc.triage_finding(fid, "false_positive", "operator", note="decisao do operador")
         self.svc.triage_finding(fid, "accepted", "operator", accepted_by="operator", note="aceite do dono")
         self.assertEqual(self.store.conn.execute("SELECT status FROM security_findings WHERE id=?",
                                                  (fid,)).fetchone()[0], "accepted")

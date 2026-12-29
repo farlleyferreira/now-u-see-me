@@ -172,6 +172,8 @@ def protocol() -> str:
 
 def render(agent: str) -> str:
     """Return the full SOUL for *agent* by reading the pre-authored .md file."""
+    if agent not in AGENTS:  # FINDING-M1: only known agents map to a file under profiles/souls/
+        raise KeyError(agent)
     soul_file = resources.files("nowuseeme").joinpath(f"profiles/souls/{agent}.md")
     return soul_file.read_text(encoding="utf-8")
 

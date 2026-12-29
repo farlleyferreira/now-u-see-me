@@ -165,9 +165,9 @@ class CardAuditTest(TempHome):
         self.svc.move_card(self.cid, "security", "developer-agent")
         item = dispatcher.enqueue(self.svc.store, self.did, self.cid, now=0)
         dispatcher.claim(self.svc.store, "runner", item_id=item, now=0)
-        dispatcher.fail(self.svc.store, item, "x", now=0)
+        dispatcher.fail(self.svc.store, item, "x", agent="runner", now=0)
         dispatcher.claim(self.svc.store, "runner", item_id=item, now=0)
-        dispatcher.fail(self.svc.store, item, "x", now=0)
+        dispatcher.fail(self.svc.store, item, "x", agent="runner", now=0)
         self.assertEqual(dispatcher.get(self.svc.store, item)["status"], "gave_up")
 
         out = self.svc.retry_card(self.cid, "operator", "restart")
@@ -321,6 +321,45 @@ class StuckMergedDoctorTest(TempHome):
 
         checks = {c.name: c for c in doctor.run(runner=runner, which=lambda n: "gh" if n == "gh" else None)}
         self.assertTrue(checks["stuck_merged"].ok)
+
+    def test_unsafe_branch_never_reaches_gh_or_git(self):
+        """FINDING-L42: a branch that looks like an option is refused before any subprocess."""
+        for bad in ("-oProxyCommand=x", "--upload-pack=x", "a..b", "x y"):
+            with self.subTest(branch=bad):
+                calls = []
+                self.assertFalse(doctor._branch_merged(self.root, bad, lambda cmd, **kw: calls.append(cmd),
+                                                       lambda n: "gh"))
+                self.assertEqual(calls, [])
+
+    def test_gh_runs_in_project_root_and_git_uses_full_refs(self):
+        seen = []
+
+        def runner(cmd, **kw):
+            seen.append((cmd, kw.get("cwd")))
+            return _Proc(1)
+
+        doctor._branch_merged(self.root, "nusm/dem_x", runner, lambda n: "gh")
+        gh = [c for c in seen if c[0][0] == "gh"][0]
+        self.assertEqual(gh[1], self.root)
+        git = [c for c in seen if c[0][0] == "git"][0][0]
+        self.assertIn("refs/heads/nusm/dem_x", git)
+
+
+class DispatcherErrorMaskingTest(TempHome):
+    def test_last_error_is_masked_and_owner_is_required(self):
+        """FINDING-L40/L41: errors are masked before storage; complete/fail always check the owner."""
+        store = Store(paths.db_path())
+        try:
+            item = dispatcher.enqueue(store, None, now=0)
+            dispatcher.claim(store, "agent-a", item_id=item, now=0)
+            token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+            self.assertEqual(dispatcher.fail(store, item, f"boom {token}", agent="agent-b", now=1), "claimed")
+            dispatcher.fail(store, item, f"boom {token}", agent="agent-a", now=1)
+            self.assertNotIn(token, (dispatcher.get(store, item) or {}).get("last_error") or "")
+            with self.assertRaises(TypeError):
+                dispatcher.complete(store, item, now=2)  # type: ignore[call-arg]
+        finally:
+            store.close()
 
 
 class FlowOpsMigrationTest(TempHome):

@@ -19,8 +19,9 @@ TRUNC_MARK = b"\n...[truncated by Now U See Me]...\n"
 _MENTION = re.compile(r"@([a-z]+(?:-[a-z]+)*-agent)\b")
 APPROVED = ("approved", "approved_with_condition")
 VERDICTS = ("approved", "rejected", "approved_with_condition")
-DEMAND_TABLES = ("messages", "decisions", "documents", "cards", "criteria", "transitions", "evidence", "runs",
-                 "claims", "cycle_snapshots", "threat_models", "security_findings", "notifications")
+DEMAND_TABLES = ("dispatcher_items", "card_audits", "messages", "decisions", "documents", "cards", "criteria",
+                 "transitions", "evidence", "runs", "claims", "cycle_snapshots", "threat_models", "security_findings",
+                 "notifications")
 MESSAGE_KINDS = ("message", "consult", "intervention", "handoff", "system")
 LEVELS = ("epic", "task", "subtask")
 SCORES = (None, "low", "medium", "high")
@@ -65,6 +66,15 @@ class Refused(Exception):
         super().__init__(f"{code}: {reason}")
         self.code = code
         self.reason = reason
+
+
+ATLAS_MAX_ENTRIES = 500
+ATLAS_MAX_TEXT = 2000
+
+
+def _one_line(text: str) -> str:
+    """FINDING-L15: atlas values are single-line, so they cannot inject Markdown structure."""
+    return " ".join(str(text).split())
 
 
 def _norm(text: str) -> str:
@@ -224,8 +234,14 @@ class Service:
     def _atlas_normalize(self, kind, entries):
         if not isinstance(entries, list) or not entries:
             raise Refused("invalid", "entries must be a non-empty list")
+        if len(entries) > ATLAS_MAX_ENTRIES:  # FINDING-L17/L29: bounded input and diagrams
+            raise Refused("invalid", f"at most {ATLAS_MAX_ENTRIES} atlas entries per call")
         normalized = {}
         for i, item in enumerate(entries):
+            if isinstance(item, dict):
+                item = {k: (_one_line(v)[:ATLAS_MAX_TEXT] if isinstance(v, str) else v) for k, v in item.items()}
+                if isinstance(item.get("deps"), list):
+                    item["deps"] = [_one_line(x)[:200] if isinstance(x, str) else x for x in item["deps"][:100]]
             if not isinstance(item, dict):
                 raise Refused("invalid", f"entry {i} must be an object")
             if kind == "atlas_rules":
@@ -307,12 +323,20 @@ class Service:
         except ValueError as exc:
             raise Refused("invalid", str(exc)) from exc
         content = json.dumps(normalized, ensure_ascii=False)
-        row = self._one("SELECT coalesce(max(version), 0) FROM threat_models WHERE demand_id=?", (demand_id,))
-        version = row[0] + 1
-        self._commit("threat_model", [self._ins("threat_models", {
-            "id": new_id("thm"), "demand_id": demand_id, "version": version, "content": content,
-            "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(), "author": author,
-            "created_at": now()})])
+        # FINDING-L26: two writers may pick the same next version; retry with a fresh number on conflict.
+        version = 0
+        for attempt in range(3):
+            row = self._one("SELECT coalesce(max(version), 0) FROM threat_models WHERE demand_id=?", (demand_id,))
+            version = row[0] + 1
+            try:
+                self._commit("threat_model", [self._ins("threat_models", {
+                    "id": new_id("thm"), "demand_id": demand_id, "version": version, "content": content,
+                    "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(), "author": author,
+                    "created_at": now()})])
+                break
+            except Refused as exc:
+                if exc.code not in ("conflict", "invalid") or attempt == 2:
+                    raise
         body = security.render_threat_model_markdown(normalized, title=d["title"] or "")
         doc_version = self.save_document(demand_id, "threat", body, author)
         counts = {sev: sum(1 for e in normalized if e["severity"] == sev) for sev in security.SEVERITIES}
@@ -370,6 +394,14 @@ class Service:
                     raise Refused(
                         "operator_required",
                         f"{row['severity']} finding acceptance requires accepted_by=operator")
+        if status in ("false_positive", "redacted"):
+            # FINDING-L28: clearing a finding this way must say why; on a blocking severity the
+            # security-agent must also point to evidence (the operator may decide on a note alone).
+            if not note:
+                raise Refused("note_required", f"{status} status needs a note explaining why")
+            if security.severity_blocks(row["severity"]) and actor != "operator" and not evidence_id:
+                raise Refused("missing_evidence",
+                              f"clearing a {row['severity']} finding as {status} needs evidence (or the operator)")
         if evidence_id:
             ev = self._one("SELECT demand_id, card_id FROM evidence WHERE id=?", (evidence_id,))
             if ev is None or ev["demand_id"] != row["demand_id"]:
@@ -629,10 +661,12 @@ class Service:
                 if ev.get("finding_blocking", 0) > ev.get("finding_resolved", 0):
                     raise Refused("missing_evidence", "a blocking security finding is still open")
                 # Severity policy (AC-12): open critical/high structured findings block security -> qa.
+                # FINDING-L27: findings on the card, on its parent epic or on the whole demand all count.
                 open_high = self._one(
-                    "SELECT count(*) FROM security_findings WHERE demand_id=? AND (card_id=? OR card_id IS NULL) "
+                    "SELECT count(*) FROM security_findings WHERE demand_id=? "
+                    "AND (card_id=? OR card_id IS NULL OR card_id=?) "
                     "AND status='open' AND severity IN ('critical','high')",
-                    (card["demand_id"], card_id))[0]
+                    (card["demand_id"], card_id, card["parent_id"] or card_id))[0]
                 if open_high:
                     raise Refused("security_finding_open",
                                   f"{open_high} open high/critical security finding(s) block this card")
@@ -1029,6 +1063,27 @@ class Service:
                                            "scope": json.dumps(scope), "count": total, "created_at": now()}))
         self._commit("deletion", ops)
         return total
+
+    def delete_project(self, project_id, actor, order_message_id) -> int:
+        """FINDING-L33: remove a project that has no demands, with the same operator-order rule and the
+        same audit row (``deletions``) as demand deletion. Projects that still own data are refused."""
+        if actor != "manager-agent":
+            raise Refused("not_manager", "only the manager-agent deletes data")
+        msg = self._one("SELECT author, kind FROM messages WHERE id=?", (order_message_id,)) if order_message_id else None
+        if msg is None or msg["author"] != "operator" or msg["kind"] != "operator":
+            raise Refused("no_operator_order", "deletion needs an operator order")
+        if self._one("SELECT 1 FROM projects WHERE id=?", (project_id,)) is None:
+            raise Refused("invalid", f"no project {project_id}")
+        owned = sum(self._one(f"SELECT count(*) FROM {t} WHERE project_id=?", (project_id,))[0]
+                    for t in ("demands", "atlas_rules", "atlas_tech"))
+        if owned:
+            raise Refused("project_not_empty", f"project {project_id} still owns {owned} row(s); delete its demands first")
+        self._commit("project_delete", [
+            {"op": "delete", "table": "projects", "where": {"id": project_id}},
+            self._ins("deletions", {"ordered_by_message": order_message_id, "executed_by": actor,
+                                    "scope": json.dumps({"project_id": project_id}), "count": 1,
+                                    "created_at": now()})])
+        return 1
 
 
 def mask_detail(detail):
