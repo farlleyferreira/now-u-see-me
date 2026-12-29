@@ -1,154 +1,246 @@
-# Now U See Me
+<div align="center">
 
-A team of nine AI agents that takes a software demand from interview to **ready for merge**, in a single thread,
-started with a single command: `/now-u-see-me`.
+# 👁️ Now U See Me
 
-You talk in natural language. The agents interview you, write the PRD and the TRD (Technical Reference Document),
-plan, implement, scan for security issues, test, and validate — handing work to each other by mention. You approve
-the PRD and the TRD. Push, pull request and merge stay with you.
+**Um time de nove agentes de IA que leva uma demanda de software da entrevista até o _pronto para merge_ — numa única thread, com cada passo registrado e verificável.**
 
-> Status: **v0.1 in development** (Hermes runtime first). Not published yet.
+[![CI](https://github.com/farlleyferreira/now-u-see-me/actions/workflows/ci.yml/badge.svg)](https://github.com/farlleyferreira/now-u-see-me/actions/workflows/ci.yml)
+[![Licença: Apache-2.0](https://img.shields.io/badge/licen%C3%A7a-Apache--2.0-blue.svg)](LICENSE)
+![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0%20(stdlib)-brightgreen)
+![Plataformas](https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows-suportado-lightgrey)
 
-## The team
+[Por que](#-por-que) ·
+[Como funciona](#-como-funciona) ·
+[Início rápido](#-início-rápido) ·
+[Comandos](#-comandos) ·
+[Arquitetura](#️-arquitetura) ·
+[Segurança](#-segurança) ·
+[Solução de problemas](#-solução-de-problemas) ·
+[FAQ](#-faq)
 
-| Agent | Role |
+</div>
+
+---
+
+Você descreve o que quer em linguagem natural e digita `/now-u-see-me`. Os agentes fazem a entrevista, escrevem o
+**PRD** e o **TRD**, planejam, implementam, fazem a varredura de segurança, testam e validam, passando o trabalho
+uns aos outros por menção. **Você aprova o PRD, o TRD e o plano.** Push, pull request e merge continuam com você.
+
+> [!NOTE]
+> **Status:** v1.0 em validação final, ainda não publicada no PyPI. O runtime de referência é o
+> [Hermes](https://hermes-agent.nousresearch.com/docs); os adaptadores de Claude Code e Codex geram o `AGENTS.md`.
+
+## ✨ Por que
+
+Agentes de código costumam falhar de formas silenciosas: dizem que testaram e não testaram, alteram a própria
+configuração quando algo dá errado e perdem o contexto em conversas longas. O Now U See Me parte de outra premissa:
+
+| Princípio | Na prática |
 |---|---|
-| `product-agent` | Interview, PRD, final validation against the PRD |
-| `scout-agent` | Read-only code maps (business rules, technical dependencies), demand assessment |
-| `architect-agent` | TRD: interfaces, contracts, trade-offs; plan review; validation against the TRD |
-| `planner-agent` | Epics › tasks › subtasks, complexity/impact/risk, traced acceptance criteria |
-| `developer-agent` | Implements the plan on a demand branch; never pushes, never touches `main` |
-| `security-agent` | Threat model, scan after every delivery, severity policy |
-| `qa-agent` | Verifies PRD and TRD criteria on the declared commit, with evidence |
-| `manager-agent` | Flow, measurement, cycle report, cost; the only one who deletes data (on your order) |
-| `data-agent` | Data modelling, queries, migrations — on demand |
+| **As regras ficam no código, não no prompt** | Gates, fluxo de cards, "nunca dar push" e "nunca commitar na `main`" são recusados pelo núcleo, qualquer que seja a tentativa do modelo. |
+| **Toda afirmação é verificável** | Commits, linhas de arquivo e critérios citados pelos agentes são conferidos contra o repositório. O relatório mostra o que foi confirmado e o que foi contradito. |
+| **Os números são honestos** | Todo número de relatório sai do banco. Dado ausente aparece como `—` com o motivo, nunca como zero. |
+| **Uma janela nova por tarefa** | Cada agente trabalha a partir de um pacote de contexto montado do banco, não de uma conversa que só cresce. |
+| **Nada se perde** | SQLite local com journal JSON antes de cada escrita: um crash não perde trabalho. |
+| **Sem dependências** | Só a biblioteca padrão do Python. Os runtimes entram por adaptadores. |
 
-## Principles
+## 🧠 Como funciona
 
-- **One source of truth:** a local SQLite database per installation. Every write goes through a JSON journal first,
-  so a crash never loses work.
-- **Rules enforced by code, not by prompts:** gates, card flow, "never push", "never commit on main" and the
-  deletion policy are refused by the core, whatever a model tries.
-- **Honest numbers:** every number in a report is computed from the database; no data shows `—`, not zero.
-- **Fresh window per task:** each agent works from a context packet assembled from the database, not from a long
-  conversation.
-- **Runtime-agnostic core:** Python standard library only. Runtimes plug in through adapters.
+```mermaid
+flowchart LR
+    A([Entrevista]) --> B{{Aprovação do PRD}}
+    B --> C[Avaliação] --> D[Rascunho do TRD] --> E{{Aprovação do TRD}}
+    E --> F[Planejamento] --> G{{Revisão do plano}}
+    G --> H[Execução] --> I[Validação] --> J([Pronto para merge])
+    classDef gate fill:#fde68a,stroke:#b45309,color:#000;
+    class B,E,G gate;
+```
 
-## Install (development)
+Os losangos amarelos são **gates**: só o operador os abre. Na execução, cada card percorre colunas com evidência
+obrigatória em cada passagem:
+
+```
+planned → dev → security → qa → validation → done
+            ↑        │       │
+            └────────┴───────┘  (security e QA devolvem para dev)
+```
+
+Demandas pequenas podem seguir a **trilha enxuta** (resumo → execução), mas só com confirmação explícita do
+operador. A **trilha reforçada** exige modelo de ameaças e ensaio de rollback.
+
+### O time
+
+| Agente | Papel |
+|---|---|
+| `product-agent` | Entrevista, PRD, validação final contra o PRD |
+| `scout-agent` | Mapas do código só de leitura (regras de negócio, dependências), avaliação da demanda |
+| `architect-agent` | TRD (interfaces, contratos, trade-offs), revisão do plano, validação contra o TRD |
+| `planner-agent` | Épicos › tarefas › subtarefas, complexidade/impacto/risco, critérios rastreados |
+| `developer-agent` | Implementa no branch `nusm/<demanda>`; nunca faz push e nunca toca a `main` |
+| `security-agent` | Modelo de ameaças, varredura a cada entrega, política de severidade |
+| `qa-agent` | Verifica os critérios do PRD e do TRD no commit declarado, com evidência |
+| `manager-agent` | Fluxo, métricas, relatório do ciclo e custo; único que apaga dados, e só por ordem sua |
+| `data-agent` | Modelagem de dados, consultas e migrações, sob demanda |
+
+## 🚀 Início rápido
+
+**Pré-requisitos:** Python 3.10+, `git` e um runtime de agentes (Hermes recomendado).
 
 ```bash
-git clone <this repo> && cd nowuseeme
-python -m unittest discover -s tests -t .      # 100+ tests, stdlib only
+git clone https://github.com/farlleyferreira/now-u-see-me.git
+cd now-u-see-me
+
+# 1. Confira o ambiente (Python, git, permissões, pasta de dados)
 PYTHONPATH=src python -m nowuseeme doctor
+
+# 2. Instale o adaptador: cria os perfis dos agentes, o servidor MCP, os hooks e as skills
 PYTHONPATH=src python -m nowuseeme install hermes
-hermes -p nowuseeme                             # then type: /now-u-see-me <what you want>
+
+# 3. Abra o painel local (imprime a URL com o token de acesso)
+PYTHONPATH=src python -m nowuseeme board --no-open
 ```
 
-## Commands
+Depois, na sua sessão do runtime:
 
-| Command | What it does |
+```text
+/now-u-see-me quero login por e-mail com link mágico
+```
+
+O painel mostra a thread, os cards, os gates pendentes (com os botões **Aprovar** e **Rejeitar**) e o relatório
+do ciclo.
+
+<details>
+<summary><b>Rodar os testes</b></summary>
+
+```bash
+uv run pytest -q                                # ou:
+python -m unittest discover -s tests -t .
+```
+
+A suíte tem mais de 700 testes, usa apenas a biblioteca padrão e não acessa a rede. Para verificações manuais,
+use um banco descartável:
+
+```bash
+now-u-see-me sandbox -- python -m pytest -q     # NUSM_HOME novo, apagado ao final
+```
+</details>
+
+## 🧰 Comandos
+
+No checkout de desenvolvimento, troque `now-u-see-me` por `PYTHONPATH=src python -m nowuseeme`.
+
+| Comando | O que faz |
 |---|---|
-| `now-u-see-me doctor` | Plain-language health checks |
-| `now-u-see-me install hermes` | Creates the dedicated `nowuseeme` Hermes profile (MCP server, hooks, skills) |
-| `now-u-see-me run-agent <agent> --demand <id> --task "..."` | Runs one agent on one task in a fresh window; runs in the background with no console window on Windows by default (`--window` to show it for debug) |
-| `now-u-see-me status` / `report <demand>` | Demands and the cycle report |
-| `now-u-see-me export <demand> --root <repo>` | Writes PRD/TRD/... into `docs/now-u-see-me/<demand>/`; your edits come back as new versions |
-| `now-u-see-me backup` / `restore <file>` | Consistent backups, the 3 most recent are kept |
-| `now-u-see-me uninstall` | Removes the program and the database (backups are kept) |
+| `doctor [--fix] [--json]` | Checagens de saúde em linguagem simples; `--fix` aplica só as correções seguras |
+| `install hermes` | Cria os perfis `nusm-<agente>`, o servidor MCP, os hooks e as skills |
+| `board [--no-open] [--port N] [--stop]` | Painel local em `127.0.0.1`, protegido por token; roda como processo independente |
+| `run-agent <agente> --demand <id> [--card <id>] --task "..."` | Roda um agente numa janela nova, em segundo plano, com fallback de provider |
+| `status` · `report <demanda> [--html\|--json]` | Demandas e relatório do ciclo (funil de fluxo, custo estimado, afirmações) |
+| `export <demanda> --root <repo>` | Grava PRD/TRD/relatório em `docs/now-u-see-me/<demanda>/` (MD + HTML autocontido) |
+| `export-history` | Arquiva os snapshots de ciclos em `docs/now-u-see-me/history/` |
+| `health --root <repo>` | Página de saúde por iniciativa, membro e global |
+| `export-agents-md --root <repo> --project <id>` | Atualiza o bloco do projeto no `AGENTS.md` |
+| `card create\|move\|block\|prioritize\|unlock\|retry\|verify` | Gestão de cards pelo operador, com auditoria |
+| `notify` · `notify-list` · `notify-ack <id>` | Lembretes locais de pendências com mais de 8 h |
+| `secret-scan <caminho>` | Varredura de segredos com os achados mascarados na saída |
+| `sandbox -- <comando>` | Executa um comando com um `NUSM_HOME` descartável |
+| `backup` · `restore <arquivo>` | Backup consistente (guarda os 3 últimos) e restauração verificada por SHA-256 |
+| `restart-phase <demanda>` · `delete <demanda> --order-message-id <id>` | Só o manager-agent, e o `delete` só sob uma ordem sua |
+| `uninstall` | Remove o programa e o banco; os backups ficam |
 
-Exit codes: `0` ok · `1` failure · `2` usage error · `3` refused by a rule.
+**Códigos de saída:** `0` ok · `1` falha · `2` erro de uso · `3` recusado por uma regra (o motivo vai para o stderr).
 
-## Data
+## 🏗️ Arquitetura
 
-Linux/macOS: `~/.nowuseeme/` · Windows: `%LOCALAPPDATA%\nowuseeme\` · override with `NUSM_HOME`.
-Do not put it inside OneDrive/Dropbox/iCloud: SQLite files can get corrupted there (`doctor` warns).
-
-Uninstalling with `pip uninstall` directly cannot run our code and leaves the database behind; use
-`now-u-see-me uninstall`.
-
-## Quickstart
-
-Tudo abaixo usa o comando do CLI (`now-u-see-me`); no checkout de desenvolvimento, rode com
-`PYTHONPATH=src python -m nowuseeme ...`.
-
-```bash
-PYTHONPATH=src python -m nowuseeme doctor          # verifica Python, git, permissões e dados
-PYTHONPATH=src python -m nowuseeme install hermes  # cria o perfil Hermes com MCP, hooks e skills
-PYTHONPATH=src python -m nowuseeme board --no-open # sobe o painel local e imprime a URL
-PYTHONPATH=src python -m nowuseeme run-agent product-agent --demand <demand> --task "Iniciar a entrevista"
+```
+src/nowuseeme/
+├── service.py          # regras do fluxo: gates, colunas, evidências, critérios, decisões
+├── store.py            # SQLite + migrações (schema v13) + autocorreção de tabelas/colunas faltantes
+├── journal.py          # journal JSON antes de cada escrita; replay após crash
+├── claims.py           # verificação mecânica das afirmações dos agentes contra o git
+├── hook.py             # política por chamada de ferramenta (o que cada agente pode fazer)
+├── mcp_server.py       # ferramentas nusm_* expostas aos agentes
+├── board.py / .html    # painel local (stdlib http.server, sem JS externo)
+├── report.py           # relatório: funil, custo estimado, saúde, aprendizados
+├── adapters/           # hermes · claude_code · codex
+├── profiles/souls/     # identidade e protocolo de cada agente
+├── skills/             # skills por papel (catálogo com licença e commit fixado)
+└── flows/default.json  # fases, gates e colunas como dados
 ```
 
-Fluxo de execução por card (com o painel aberto ou pela thread do agente host):
+**Dados:** `~/.nowuseeme/` (Linux/macOS) ou `%LOCALAPPDATA%\nowuseeme\` (Windows); para mudar, use `NUSM_HOME`.
+Desinstale com `now-u-see-me uninstall`, porque um `pip uninstall` direto deixa o banco para trás.
 
-```bash
-now-u-see-me run-agent developer-agent --demand <demand> --card <card> --task "Implementar o card"
-now-u-see-me run-agent security-agent  --demand <demand> --card <card> --task "Revisar o commit"
-now-u-see-me run-agent qa-agent        --demand <demand> --card <card> --task "Testar o card"
-now-u-see-me card move <card> done     # operador: planned->dev ou validation->done
-```
+**Providers:** `run-agent` tenta Anthropic → OpenAI Codex → Nous Portal quando a cota acaba, cada um com o próprio
+modelo. Para trocar os modelos, use `config.json` na pasta de dados:
+`{"models": {"strong": {"nous": "..."}, "cheap": {...}}}`.
 
-Saídas e manutenção:
+## 🔒 Segurança
 
-```bash
-now-u-see-me status                     # lista demandas (--json para saída estruturada)
-now-u-see-me report <demand>            # relatório do ciclo (--html ou --json)
-now-u-see-me report --kit-history       # ciclos do próprio kit (is_kit_cycle=1)
-now-u-see-me export <demand> --root <repo>   # grava docs/now-u-see-me/<demand>/ (MD + HTML)
-now-u-see-me export-history             # exporta snapshots de ciclos para docs/now-u-see-me/history/
-now-u-see-me secret-scan <caminho>      # varredura mascarada de segredos (exit 0 limpo, 1 achou)
-now-u-see-me backup                     # backup consistente do banco (mantém os 3 últimos)
-now-u-see-me restore <arquivo>          # restaura backup verificado (salva o estado anterior antes)
-```
+- **Os agentes não mexem na infraestrutura.** O hook bloqueia a edição da config e dos perfis do runtime, do
+  launcher e da pasta de dados do kit, além do registro de projetos no banco real. As escritas só são aceitas dentro
+  do projeto ou na pasta temporária da sessão.
+- **O painel** escuta só em `127.0.0.1` e exige token; o arquivo de estado tem acesso restrito ao seu usuário.
+- **Os segredos** são mascarados antes de entrar no banco, nas evidências e nos documentos exportados.
+- **A cadeia de suprimentos:** as GitHub Actions estão fixadas por SHA completo, com permissões mínimas, e as skills de
+  terceiros têm licença e commit fixados no catálogo.
+- **Ações irreversíveis** (apagar dados, restaurar) exigem uma ordem do operador citada e ficam auditadas.
 
-O CLI também expõe `mcp` (servidor MCP via stdio), `hook` (lê payload JSON de hook pelo stdin),
-`delete <demand> --order-message-id <id>` (manager-agent, sob ordem do operador) e
-`restart-phase <demand>` (manager-agent, fases abertas).
+Detalhes em [`docs/security/`](docs/security/). Para reportar uma vulnerabilidade, abra um
+[security advisory privado](https://github.com/farlleyferreira/now-u-see-me/security/advisories/new). Não use
+issues públicas.
 
-## Troubleshooting
+## 🩺 Solução de problemas
 
-- **Exit code `3` (`refused (<código>): <motivo>`)**: uma regra recusou a operação — gate pendente,
-  coluna/ator sem permissão, limite de WIP ou papel inválido. Leia o motivo no stderr; não é falha de
-  instalação. Corrija o estado (ex.: aprovação do gate pelo operador) e repita.
-- **Exit code `2`**: erro de uso/argumentos (ex.: `report` sem `<demand>` e sem `--kit-history`).
-  Rode `now-u-see-me <subcomando> --help`.
-- **Exit code `1`**: falha de execução ou verificação; mensagem vai para o stderr sem stack trace.
-- **`doctor` acusa problema**: rode `now-u-see-me doctor --fix` para os itens seguros de correção;
-  `doctor --json` retorna `schema_version=1` e a lista de checagens.
-- **Painel não abre ou porta ocupada**: `now-u-see-me board --stop` e suba de novo; use
-  `now-u-see-me board --port <porta>` para trocar a porta (padrão 8765) ou `board --serve` para rodar
-  em primeiro plano e ver os erros.
-- **Banco em OneDrive/Dropbox/iCloud**: SQLite pode corromper; mova `NUSM_HOME` (ou a pasta de dados)
-  para disco local. `doctor` avisa.
-- **`restore` recusa o arquivo**: o backup precisa do sidecar `.sha256`; use os arquivos gerados por
-  `now-u-see-me backup` (backups automáticos de migração também geram o sidecar).
-- **Agente não posta na thread**: confira o rodapé `[demand state]`/`[next]` impresso por `run-agent`
-  e o exit code; em falha, a saída do runtime aparece no texto do comando.
-- **Testes**: `python -m unittest discover -s tests -t .` (ou `uv run pytest`); a suíte usa apenas a
-  biblioteca padrão e não acessa a rede.
+| Sintoma | O que fazer |
+|---|---|
+| Saída `3` com `refused (<código>): <motivo>` | Uma regra recusou a operação (gate pendente, coluna ou ator sem permissão, limite de WIP). Não é falha de instalação: resolva o estado e repita. |
+| Saída `2` | Erro de argumentos. Rode `now-u-see-me <subcomando> --help`. |
+| O painel não abre ou a porta está ocupada | Rode `board --stop` e suba de novo; `--port` troca a porta (padrão 8765) e `board --serve` mostra os erros em primeiro plano. O link muda a cada reinício. |
+| `doctor` acusa problema | Rode `doctor --fix` para as correções seguras; `doctor --json` lista as checagens. |
+| Banco no OneDrive, Dropbox ou iCloud | O SQLite pode corromper ali: mova `NUSM_HOME` para um disco local. |
+| `restore` recusa o arquivo | O backup precisa do arquivo `.sha256` ao lado; use os gerados por `backup`. |
+| Um agente não postou na thread | Confira o rodapé `[demand state]` / `[next]` impresso por `run-agent` e o código de saída. |
 
-## FAQ
+## ❓ FAQ
 
-- **Onde ficam os dados?** Linux/macOS: `~/.nowuseeme/`; Windows: `%LOCALAPPDATA%\nowuseeme\`;
-  sobrescreva com `NUSM_HOME`.
-- **Quem aprova PRD, TRD e o gate de plano?** Só o operador, pelo painel ou pela thread; o host
-  registra a decisão. Enquanto o gate está pendente, mover cards para execução é recusado.
-- **Como desfazer uma fase?** `now-u-see-me restart-phase <demand>` (manager-agent, apenas fases
-  abertas). A operação gera entrada no journal.
-- **Como apagar uma demanda?** `now-u-see-me delete <demand> --order-message-id <id>` — somente o
-  manager-agent executa, e só sob ordem explícita do operador.
-- **O kit faz commit, push ou merge?** O developer-agent commita no branch `nusm/<demand>` do
-  worktree; nenhum agente faz push, merge ou commit em `main`/`master`. Push, PR e merge são seus.
-- **Como exportar documentos para o repositório?** `now-u-see-me export <demand> --root <repo>`
-  grava `docs/now-u-see-me/<demand>/` em Markdown e HTML autocontido (sem CDN/dependências
-  externas); suas edições voltam como novas versões. `export-history` arquiva snapshots de ciclos.
-- **Preciso do Hermes para rodar?** O núcleo é Python stdlib; o runtime entra por adaptadores.
-  Hoje o CLI instala `hermes` (`install hermes`); o adaptador Codex gera `AGENTS.md` e tem matriz de
-  capacidades documentada em `src/nowuseeme/adapters/codex.py` (avaliada por documentação pública,
-  sem verificação em runtime: headless/hooks/isolated_windows/thread_mentions degradados, quota e
-  modelo por papel ausentes).
-- **O kit envia meus dados para a rede?** O núcleo não acessa a rede; o runtime escolhido (ex.:
-  Hermes) é quem chama o provedor do modelo. `secret-scan` mascara os achados na saída.
+<details>
+<summary><b>O kit faz commit, push ou merge?</b></summary>
 
-## License
+O `developer-agent` commita no branch `nusm/<demanda>`. Nenhum agente faz push, merge ou commit em `main`/`master`;
+o núcleo recusa. Push, PR e merge ficam com você.
+</details>
 
-Apache-2.0.
+<details>
+<summary><b>Quem aprova PRD, TRD e plano?</b></summary>
+
+Só o operador, pelo painel ou pela thread. Uma aprovação precisa citar uma mensagem sua posterior à versão do
+documento. Se o TRD muda durante a execução, o painel pede a aprovação da nova versão, e o ciclo não fecha sem ela.
+</details>
+
+<details>
+<summary><b>Preciso do Hermes?</b></summary>
+
+O núcleo é Python puro. O Hermes é o runtime completo hoje (perfis por agente, hooks e MCP). Para Claude Code e Codex,
+o adaptador gera o `AGENTS.md`; a matriz de capacidades está em `src/nowuseeme/adapters/`.
+</details>
+
+<details>
+<summary><b>O kit envia meus dados para a rede?</b></summary>
+
+Não. O núcleo não acessa a rede. Quem chama o provedor do modelo é o runtime que você escolheu.
+</details>
+
+## 🤝 Contribuir
+
+1. Abra uma issue descrevendo o problema ou a proposta.
+2. Crie um branch e escreva o teste antes da correção.
+3. Garanta que `uv run pytest -q` esteja verde e que `python scripts/skills_lint.py` passe.
+4. Abra o PR com uma descrição curta do *porquê*.
+
+Sem novas dependências de runtime: só a biblioteca padrão.
+
+## 📄 Licença
+
+[Apache-2.0](LICENSE) © farlleyferreira
