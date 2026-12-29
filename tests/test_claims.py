@@ -60,6 +60,11 @@ class ClaimsTest(TempHome):
         self.assertEqual(self.verdict(c["test_none"]), "verified")  # evidence for test_login now exists
         self.assertEqual(sum(counts.values()), len(c))
 
+    def test_all_digit_short_sha_is_still_a_commit(self):
+        self.assertTrue(claims._looks_like_sha("1234567"))
+        self.assertTrue(claims._looks_like_sha("0" * 40))
+        self.assertFalse(claims._looks_like_sha("123456"))  # too short to be a SHA
+
     def test_multi_reference_refs(self):
         (self.repo / "src").mkdir()
         (self.repo / "src" / "svc.py").write_text("\n".join(f"l{i}" for i in range(1, 11)) + "\n", encoding="utf-8")

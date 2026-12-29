@@ -43,8 +43,11 @@ def _test_verdict(store: Store, demand_id: str, ref: str) -> str:
 
 
 def _looks_like_sha(s: str) -> bool:
-    """A bare hex word counts as a commit only if it mixes digits and letters (skips numbers and words)."""
-    return any(ch.isdigit() for ch in s) and any(ch.isalpha() for ch in s)
+    """A bare hex word counts as a commit when it is a valid short/full SHA; a 7-digit or 40-digit hex prefix
+    can legitimately be all digits (no letters), so length 7 and 40 are always accepted."""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", s):
+        return False
+    return any(ch.isdigit() for ch in s) and (any(ch.isalpha() for ch in s) or len(s) in (7, 40))
 
 
 def _line_ranges(spec: str):
