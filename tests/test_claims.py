@@ -85,12 +85,18 @@ class ClaimsTest(TempHome):
             "outside_root": add("file_line", "../../etc/passwd.txt:1"),
             "words_only": add("other", "looked at the board"),
             "test_with_file": add("test", "app.py:3"),
+            "path_at_sha": add("commit", f"svc.py@{sha2}"),
+            "path_at_sha_missing": add("commit", f"nope.py@{sha2}"),
+            "path_at_bad_sha": add("commit", "svc.py@0bad1234cafe"),
+            "command_at_sha": add("test", f"pytest -q @ {sha2[:7]}"),
         }
         claims.verify(self.store, self.did, self.repo)
         expect = {"range_list": "verified", "range_out": "contradicted", "short_path_pinned": "verified",
                   "sha_prefixed": "verified", "drifted_unpinned": "contradicted", "mixed_ok": "verified",
                   "mixed_bad_id": "contradicted", "commit_list": "verified", "commit_list_bad": "contradicted",
-                  "outside_root": "contradicted", "words_only": "unverifiable", "test_with_file": "verified"}
+                  "outside_root": "contradicted", "words_only": "unverifiable", "test_with_file": "verified",
+                  "path_at_sha": "verified", "path_at_sha_missing": "contradicted", "path_at_bad_sha": "contradicted",
+                  "command_at_sha": "verified"}
         for k, v in expect.items():
             self.assertEqual(self.verdict(c[k]), v, k)
 

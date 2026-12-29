@@ -24,6 +24,8 @@ _FILE_TOKEN = re.compile(
     r":(?P<lines>\d+(?:-\d+)?(?:,\s?\d+(?:-\d+)?)*)"
     rf"(?:\s?@\s?(?P<sha2>{_HEX})\b)?")
 _SHA_TOKEN = re.compile(rf"(?<![\w/.:@-])(?P<sha>{_HEX})(?![\w])")
+# path@<sha> without lines: the file must exist at that commit.
+_PATH_AT_SHA = re.compile(rf"(?<![\w/.])(?P<path>[A-Za-z0-9_.][A-Za-z0-9_.\-/\\]*\.[A-Za-z0-9]+)\s?@\s?(?P<sha>{_HEX})(?![\w])")
 _ID_TOKEN = re.compile(r"\b(?P<kind>evd|crt|tas|epi)_[0-9a-f]{12}\b")
 _ID_TABLE = {"evd": "evidence", "crt": "criteria", "tas": "cards", "epi": "cards"}
 
@@ -131,6 +133,15 @@ def _check_refs(store, demand_id, repo: _Repo, ref: str) -> tuple[int, int]:
         if n is None or not all(1 <= a <= b <= n for a, b in _line_ranges(m.group("lines"))):
             failed += 1
     rest = "".join(" " if any(a <= i < b for a, b in spans) else ch for i, ch in enumerate(ref))
+    spans2 = []
+    for m in _PATH_AT_SHA.finditer(rest):
+        if not _looks_like_sha(m.group("sha")):
+            continue
+        spans2.append(m.span())
+        checked += 1
+        sha = m.group("sha")
+        failed += 0 if repo.commit_exists(sha) and repo._match(m.group("path"), sha) else 1
+    rest = "".join(" " if any(a <= i < b for a, b in spans2) else ch for i, ch in enumerate(rest))
     for m in _SHA_TOKEN.finditer(rest):
         if _looks_like_sha(m.group("sha")):
             checked += 1
