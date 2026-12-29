@@ -39,6 +39,7 @@ jobs:
         run: |
           n="ci-failure-${{ matrix.os }}-${{ matrix.python }}.txt"
           cp "$RUNNER_TEMP/test-output.txt" "$n"
+          python ci_probe.py >> "$n" 2>&1 || true
           git config user.name ci
           git config user.email ci@example.invalid
           git add -f "$n"
