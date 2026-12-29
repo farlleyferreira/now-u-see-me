@@ -117,11 +117,18 @@ class ReportFunnelCostTest(TempHome):
         self.assertIsNone(demand["cycle_missing"])
         self.assertEqual(demand["human_wait_s"], 600.0)
         stages = demand["stages"]
-        self.assertEqual(stages["dependency_wait_s"]["value"], 1000.0)
+        # c1 has no card_deps row and no dispatcher_items row: partial demand aggregates are NOT summed.
+        self.assertIsNone(stages["dependency_wait_s"]["value"])
         self.assertEqual(stages["dependency_wait_s"]["cards"], 1)
-        self.assertEqual(stages["queue_wait_s"]["value"], 300.0)
+        self.assertIn(c1, stages["dependency_wait_s"]["missing"])
+        self.assertIn("card_deps", stages["dependency_wait_s"]["missing"])
+        self.assertIsNone(stages["queue_wait_s"]["value"])
+        self.assertEqual(stages["queue_wait_s"]["cards"], 1)
+        self.assertIn(c1, stages["queue_wait_s"]["missing"])
+        self.assertIn("dispatcher_items", stages["queue_wait_s"]["missing"])
         self.assertEqual(stages["execution_s"]["value"], 1600.0)
         self.assertEqual(stages["execution_s"]["cards"], 2)
+        self.assertIsNone(stages["execution_s"]["missing"])
         self.assertEqual(stages["human_wait_s"]["value"], 600.0)
         self.assertIsNone(stages["human_wait_s"]["missing"])
         html = report.render_html(data)
@@ -162,6 +169,48 @@ class ReportFunnelCostTest(TempHome):
         self.assertIn(c1, card2["missing"]["dependency_wait_s"])
         self.assertIsNone(data["flow_funnel"]["demand"]["stages"]["dependency_wait_s"]["value"])
 
+    def test_demand_funnel_partial_aggregate_is_none_and_names_unmeasured_cards(self):
+        t0 = 1_700_000_000.0
+        ep = self.svc.create_card(self.did, "epic", "épico base")
+        self._card_tr(ep, "dev", "done", t0 + 50, actor="product-agent")
+        measured = self._task_card("medido", created=t0)
+        pending = self._task_card("pendente", created=t0)
+        blocker = self._task_card("bloqueador", created=t0)
+        # measured card: dep on done epic = 50s, queue claimed at +100 = 100s, execution +200 -> +500 = 300s
+        self.store.conn.execute("INSERT INTO card_deps(card_id, depends_on) VALUES(?,?)", (measured, ep))
+        self._dsp_item("dsp_m", measured, "done", t0, t0 + 200, claimed=t0 + 100)
+        self._card_tr(measured, "planned", "dev", t0 + 200)
+        self._card_tr(measured, "dev", "done", t0 + 500, actor="product-agent")
+        # pending card: pending dependency, queue waiting (unmeasured), execution still planned (no done)
+        self.store.conn.execute("INSERT INTO card_deps(card_id, depends_on) VALUES(?,?)", (pending, blocker))
+        self._dsp_item("dsp_p", pending, "waiting", t0, t0 + 10)
+        data = report.compute(self.store, self.did)
+        funnel = data["flow_funnel"]
+        cm, cp = funnel["cards"][measured], funnel["cards"][pending]
+        self.assertEqual(cm["dependency_wait_s"], 50.0)
+        self.assertEqual(cm["queue_wait_s"], 100.0)
+        self.assertEqual(cm["execution_s"], 300.0)
+        self.assertIsNone(cp["dependency_wait_s"])
+        self.assertIsNone(cp["queue_wait_s"])
+        self.assertIsNone(cp["execution_s"])
+        stages = funnel["demand"]["stages"]
+        for key, source in (("dependency_wait_s", "transitions"),
+                            ("queue_wait_s", "dispatcher_items"),
+                            ("execution_s", "transitions")):
+            stage = stages[key]
+            self.assertIsNone(stage["value"], key)
+            self.assertIsNotNone(stage["missing"], key)
+            self.assertIn("demanda parcial", stage["missing"], key)
+            self.assertIn(pending, stage["missing"], key)
+            self.assertIn(source, stage["missing"], key)
+            self.assertNotIn(measured, stage["missing"], key)
+        html = report.render_html(data)
+        md = report.render_markdown(data)
+        for text in (html, md):
+            self.assertIn("demanda parcial", text)
+            self.assertIn(pending, text)
+            self.assertIn("—", text)
+
     # ---- #100 price table + estimated cost ------------------------------------------------
     def test_price_table_set_get_validation_and_caps(self):
         self.assertIsNone(report.get_price_table(self.store))
@@ -175,9 +224,13 @@ class ReportFunnelCostTest(TempHome):
         bad_tables = [
             "no", {}, {"date": "2026-01-15"}, {"prices": {"input": 1}},
             {"date": "not-a-date", "prices": {"input": 1}},
+            {"date": "20260115", "prices": {"input": 1}},
+            {"date": "2026-1-5", "prices": {"input": 1}},
             {"date": "2026-01-15", "prices": {}},
             {"date": "2026-01-15", "prices": {"input": 0}},
             {"date": "2026-01-15", "prices": {"input": -1}},
+            {"date": "2026-01-15", "prices": {"input": report.MAX_PRICE_VALUE + 1}},
+            {"date": "2026-01-15", "prices": {"input": 1e308}},
             {"date": "2026-01-15", "prices": {"input": True}},
             {"date": "2026-01-15", "prices": {"input": float("nan")}},
             {"date": "2026-01-15", "prices": {"input": float("inf")}},
@@ -198,6 +251,30 @@ class ReportFunnelCostTest(TempHome):
         report._meta_set(self.store, report.PRICE_TABLE_META_KEY,
                          {"date": "2026-01-15", "prices": {"input": "x"}})
         self.assertIsNone(report.get_price_table(self.store))
+
+    def test_estimate_cost_guard_against_overflow(self):
+        # price table validation rejects absurd magnitudes
+        with self.assertRaises(ValueError):
+            report.set_price_table(self.store, {
+                "date": "2026-01-15", "prices": {"input": report.MAX_PRICE_VALUE + 0.01}})
+        # direct guard: huge tokens x huge price must not return inf
+        cost, missing = report._estimate_cost(
+            {"input": 10 ** 18, "output": 0, "cache_read": 0, "cache_write": 0},
+            {"prices": {"input": 1e300}})
+        self.assertIsNone(cost)
+        self.assertIn("overflow", missing)
+        # int too large for float conversion is also guarded
+        cost, missing = report._estimate_cost(
+            {"input": 10 ** 400, "output": 0, "cache_read": 0, "cache_write": 0},
+            {"prices": {"input": 1.0}})
+        self.assertIsNone(cost)
+        self.assertIn("overflow", missing)
+        # valid price at the cap remains finite
+        cost, missing = report._estimate_cost(
+            {"input": 1_000_000, "output": 0, "cache_read": 0, "cache_write": 0},
+            {"prices": {"input": report.MAX_PRICE_VALUE}})
+        self.assertEqual(cost, report.MAX_PRICE_VALUE)
+        self.assertIsNone(missing)
 
     def test_estimated_cost_per_card_and_member_with_dated_table(self):
         t0 = 1_700_000_000.0

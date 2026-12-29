@@ -87,7 +87,12 @@ MAX_DENYLIST_TOKEN_LEN = 4096
 
 def _is_finite_number(value) -> bool:
     """True only for real finite numbers: rejects bool, NaN and +/-Infinity (#44)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except (OverflowError, ValueError):
+        return False
 
 
 def _redacted_root_label(root: str) -> str:
@@ -249,6 +254,8 @@ PRICE_UNIT = 1_000_000  # prices are per 1M tokens
 MAX_PRICE_TABLE_ENTRIES = 32
 MAX_PRICE_DATE_LEN = 32
 MAX_PRICE_CURRENCY_LEN = 16
+# Sanity cap on a price per 1M tokens: rejects absurd values that would overflow cost arithmetic.
+MAX_PRICE_VALUE = 1_000_000.0
 
 
 def _validate_price_table(table) -> dict:
@@ -264,11 +271,17 @@ def _validate_price_table(table) -> dict:
     date = table.get("date")
     if not isinstance(date, str) or not date.strip() or len(date) > MAX_PRICE_DATE_LEN:
         raise ValueError("price table date must be a non-empty ISO date (YYYY-MM-DD)")
+    date_s = date.strip()
+    # Strict YYYY-MM-DD: reject compact ISO forms such as 20260115.
+    if not (len(date_s) == 10 and date_s[4] == "-" and date_s[7] == "-"
+            and date_s.isascii() and date_s[:4].isdigit()
+            and date_s[5:7].isdigit() and date_s[8:10].isdigit()):
+        raise ValueError("price table date must be a valid ISO date (YYYY-MM-DD)")
     try:
-        datetime.date.fromisoformat(date.strip())
+        datetime.date.fromisoformat(date_s)
     except ValueError:
         raise ValueError("price table date must be a valid ISO date (YYYY-MM-DD)")
-    clean: dict = {"date": date.strip()}
+    clean: dict = {"date": date_s}
     if "currency" in table:
         currency = table["currency"]
         if (not isinstance(currency, str) or not currency.strip()
@@ -286,6 +299,8 @@ def _validate_price_table(table) -> dict:
             raise ValueError(f"unknown price class {key!r}; allowed: {', '.join(PRICE_CLASSES)}")
         if not _is_finite_number(val) or val <= 0:
             raise ValueError(f"price {key} must be a positive finite number")
+        if float(val) > MAX_PRICE_VALUE:
+            raise ValueError(f"price {key} exceeds maximum of {MAX_PRICE_VALUE:g} per 1M tokens")
         clean_prices[key] = float(val)
     clean["prices"] = clean_prices
     return clean
@@ -951,11 +966,6 @@ def compute_flow_funnel(store: Store, demand_id: str) -> dict:
         return row[0] if row is not None else None
 
     cards: dict = {}
-    dep_vals: list = []
-    dep_had_rows = False
-    queue_vals: list = []
-    queue_had_rows = False
-    exec_vals: list = []
 
     for card in cards_rows:
         cid = card["id"]
@@ -967,7 +977,6 @@ def compute_flow_funnel(store: Store, demand_id: str) -> dict:
         deps = [r["depends_on"] for r in c.execute(
             "SELECT depends_on FROM card_deps WHERE card_id=? ORDER BY depends_on", (cid,)).fetchall()]
         if deps:
-            dep_had_rows = True
             dep_done = {d: _done_at(d) for d in deps}
             pending = sorted(d for d, ts in dep_done.items() if ts is None)
             if pending:
@@ -976,7 +985,6 @@ def compute_flow_funnel(store: Store, demand_id: str) -> dict:
                     "dependência sem transição para done em transitions: " + ", ".join(pending))
             else:
                 dep_wait = max(0.0, max(ts for ts in dep_done.values() if ts is not None) - card["created_at"])
-                dep_vals.append(dep_wait)
         else:
             dep_wait = None
             row_missing["dependency_wait_s"] = "card sem dependências registradas em card_deps"
@@ -990,7 +998,6 @@ def compute_flow_funnel(store: Store, demand_id: str) -> dict:
             row_missing["queue_wait_s"] = (
                 "sem registros em dispatcher_items (fila não instrumentada para o card)")
         else:
-            queue_had_rows = True
             waits: list = []
             unmeasured: list = []
             for it in items:
@@ -1002,7 +1009,6 @@ def compute_flow_funnel(store: Store, demand_id: str) -> dict:
                     unmeasured.append(str(it["status"]))
             if waits:
                 queue_wait = sum(waits)
-                queue_vals.append(queue_wait)
             else:
                 queue_wait = None
                 row_missing["queue_wait_s"] = (
@@ -1021,7 +1027,6 @@ def compute_flow_funnel(store: Store, demand_id: str) -> dict:
                     "card sem transições de coluna em transitions (início de execução ausente)")
         else:
             execution = max(0.0, done_at - start_at)
-            exec_vals.append(execution)
 
         # human wait has no card_id in the schema: measured at demand level only
         row_missing["human_wait_s"] = "decisões/documentos sem card_id (espera humana só por demanda)"
@@ -1043,30 +1048,25 @@ def compute_flow_funnel(store: Store, demand_id: str) -> dict:
         cycle = max(0.0, demand["closed_at"] - demand["created_at"])
         cycle_missing = None
 
+    def _demand_stage(field: str, missing_key: str) -> dict:
+        """Demand aggregate only when every non-epic card has a measured value for the stage.
+
+        Any unmeasured card (pending dependency, unmeasured queue, planned execution) makes the
+        demand stage None and 'missing' names each unmeasured card and its source.
+        """
+        measured = [c[field] for c in cards.values() if c[field] is not None]
+        unmeasured = [(cid, c["missing"].get(missing_key) or "sem medição")
+                      for cid, c in cards.items() if c[field] is None]
+        if unmeasured:
+            detail = "; ".join(f"{cid}: {reason}" for cid, reason in unmeasured)
+            return {"value": None, "cards": len(measured),
+                    "missing": "demanda parcial (agregado não somado): " + detail}
+        return {"value": sum(measured), "cards": len(measured), "missing": None}
+
     if cards_rows:
-        if not dep_had_rows:
-            dep_stage = {"value": None, "cards": 0,
-                         "missing": "sem registros em card_deps para os cards da demanda "
-                                    "(espera por dependência não instrumentada)"}
-        elif not dep_vals:
-            dep_stage = {"value": None, "cards": 0,
-                         "missing": "dependências em card_deps sem transição para done em transitions"}
-        else:
-            dep_stage = {"value": sum(dep_vals), "cards": len(dep_vals), "missing": None}
-        if not queue_had_rows:
-            queue_stage = {"value": None, "cards": 0,
-                           "missing": "sem registros em dispatcher_items para os cards da demanda "
-                                      "(fila não instrumentada)"}
-        elif not queue_vals:
-            queue_stage = {"value": None, "cards": 0,
-                           "missing": "dispatcher_items sem claimed_at/updated_at para medir espera em fila"}
-        else:
-            queue_stage = {"value": sum(queue_vals), "cards": len(queue_vals), "missing": None}
-        if not exec_vals:
-            exec_stage = {"value": None, "cards": 0,
-                          "missing": "nenhum card com transição dev→done em transitions"}
-        else:
-            exec_stage = {"value": sum(exec_vals), "cards": len(exec_vals), "missing": None}
+        dep_stage = _demand_stage("dependency_wait_s", "dependency_wait_s")
+        queue_stage = _demand_stage("queue_wait_s", "queue_wait_s")
+        exec_stage = _demand_stage("execution_s", "execution_s")
     else:
         no_cards = "sem cards (task/subtask) na demanda para medir o funil"
         dep_stage = {"value": None, "cards": 0, "missing": no_cards}
@@ -1107,8 +1107,13 @@ def _estimate_cost(tokens: dict, table: dict | None) -> tuple:
     lacking = [cls for cls in used if cls not in prices]
     if lacking:
         return None, "classe(s) de token sem preço na tabela local: " + ", ".join(lacking)
-    cost = sum(float(tokens.get(cls) or 0) * float(prices[cls]) / PRICE_UNIT
-               for cls in PRICE_CLASSES if cls in prices)
+    try:
+        cost = sum(float(tokens.get(cls) or 0) * float(prices[cls]) / PRICE_UNIT
+                   for cls in PRICE_CLASSES if cls in prices)
+    except (OverflowError, ValueError):
+        return None, "custo estimado excede limite numérico (overflow); tabela de preços suspeita"
+    if not _is_finite_number(cost):
+        return None, "custo estimado excede limite numérico (overflow); tabela de preços suspeita"
     return cost, None
 
 
@@ -1180,7 +1185,11 @@ def compute_estimated_cost(store: Store, demand_id: str) -> dict:
             reasons = [v["missing"] for v in by_member.values() if v["missing"]]
             total_missing = "; ".join(dict.fromkeys(reasons)) or "custo incompleto: execuções sem preço"
         else:
-            total_cost = sum(costs)
+            total = sum(costs)
+            if not _is_finite_number(total):
+                total_missing = "custo total excede limite numérico (overflow)"
+            else:
+                total_cost = total
 
     return {
         "label": "estimado",
