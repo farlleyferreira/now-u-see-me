@@ -23,7 +23,7 @@ class ContextTest(TempHome):
         self.card = self.svc.create_card(self.did, "task", "Endpoint", assignee="developer-agent",
                                          complexity="low", impact="low", risk="low",
                                          justification="changes login endpoint in app.py")
-        self.svc.add_criterion(self.did, "prd", "401 on bad password", card_id=self.card)
+        self.svc.add_criterion(self.did, "prd", "401 on bad password", card_id=self.card, actor="planner-agent")
         self.svc.post(self.did, "planner-agent", "@developer-agent please start the endpoint")
         self.svc.post(self.did, "planner-agent", "@qa-agent prepare tests")
         self.svc.add_evidence(self.did, "commit", "very long diff " * 1000, card_id=self.card, commit_sha="abc", author="developer-agent")

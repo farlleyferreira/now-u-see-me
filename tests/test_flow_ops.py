@@ -158,7 +158,7 @@ class CardAuditTest(TempHome):
         self.assertEqual(len(self._audits("unlock")), 3)
 
     def test_retry_returns_security_card_to_dev_and_audits(self):
-        self.svc.add_criterion(self.did, "prd", "works", card_id=self.cid)
+        self.svc.add_criterion(self.did, "prd", "works", card_id=self.cid, actor="planner-agent")
         self.svc.move_card(self.cid, "dev", "developer-agent")
         self.svc.add_evidence(self.did, "commit", "diff", card_id=self.cid,
                               commit_sha="a" * 40, author="developer-agent")

@@ -392,6 +392,26 @@ class LateGateAndTrdStepTest(ServiceBase):
         self.assertEqual(self.svc.advance_phase(self.did, actor="manager-agent"), "validation")
 
 
+class RoleChecksTest(ServiceBase):
+    """FINDING-QA-DONE-PRE: criteria and phase advances only by the roles that own them."""
+
+    def test_add_criterion_needs_an_author_role(self):
+        for actor in (None, "developer-agent", "security-agent", "scout-agent", "data-agent"):
+            with self.subTest(actor=actor), self.assertRaises(Refused) as cm:
+                self.svc.add_criterion(self.did, "prd", "x", actor=actor)
+            self.assertEqual(cm.exception.code, "wrong_role")
+        self.assertTrue(self.svc.add_criterion(self.did, "prd", "x", actor="qa-agent"))
+
+    def test_advance_phase_needs_an_owner_role(self):
+        self.svc.set_track(self.did, "standard", actor="product-agent", reason="full", risk_flags=set())
+        self.svc.save_document(self.did, "prd", "# PRD", author="product-agent")
+        for actor in ("developer-agent", "qa-agent", "security-agent", "scout-agent", "data-agent", "x"):
+            with self.subTest(actor=actor), self.assertRaises(Refused) as cm:
+                self.svc.advance_phase(self.did, actor=actor)
+            self.assertEqual(cm.exception.code, "wrong_role")
+        self.assertEqual(self.svc.advance_phase(self.did, actor="product-agent"), "prd_review")
+
+
 class ProxyTest(ServiceBase):
     proxy = True
 
@@ -420,7 +440,7 @@ class CardTest(ServiceBase):
         self.task = self.svc.create_card(self.did, "task", "Login endpoint", parent_id=self.epic,
                                          assignee="developer-agent", complexity="medium", impact="medium",
                                          risk="high", risk_dimension="security", justification="auth path")
-        self.crit = self.svc.add_criterion(self.did, "prd", "Wrong password returns 401", card_id=self.task)
+        self.crit = self.svc.add_criterion(self.did, "prd", "Wrong password returns 401", card_id=self.task, actor="planner-agent")
 
     def col(self, card=None):
         return self.store.conn.execute("SELECT column_name FROM cards WHERE id=?", (card or self.task,)).fetchone()[0]
@@ -517,8 +537,8 @@ class CriterionEvidenceKindTest(ServiceBase):
         self.task = self.svc.create_card(self.did, "task", "Login endpoint", parent_id=self.epic,
                                          assignee="developer-agent", complexity="medium", impact="medium",
                                          risk="high", risk_dimension="security", justification="auth path")
-        self.prd_crit = self.svc.add_criterion(self.did, "prd", "Wrong password returns 401", card_id=self.task)
-        self.trd_crit = self.svc.add_criterion(self.did, "trd", "Login uses POST /login", card_id=self.task)
+        self.prd_crit = self.svc.add_criterion(self.did, "prd", "Wrong password returns 401", card_id=self.task, actor="planner-agent")
+        self.trd_crit = self.svc.add_criterion(self.did, "trd", "Login uses POST /login", card_id=self.task, actor="planner-agent")
 
     def test_trd_verified_with_commit_is_refused_evidence_kind_required(self):
         ev = self.svc.add_evidence(self.did, "commit", "diff", card_id=self.task, commit_sha="abc1234",
@@ -569,7 +589,7 @@ class EpicAutoCloseTest(ServiceBase):
                                     complexity="low", impact="low", risk="low", justification="changes auth.py")
 
     def drive_to_validation(self, card):
-        crit = self.svc.add_criterion(self.did, "prd", f"works: {card}", card_id=card)
+        crit = self.svc.add_criterion(self.did, "prd", f"works: {card}", card_id=card, actor="planner-agent")
         self.svc.move_card(card, "dev", actor="developer-agent")
         self.svc.add_evidence(self.did, "commit", "diff", card_id=card, commit_sha="abc1234",
                               author="developer-agent")

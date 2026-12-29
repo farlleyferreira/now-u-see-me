@@ -139,7 +139,7 @@ class LearningWorkflowTest(LearningBase):
         self.svc.advance_phase(self.did, "product-agent")
         card = self.svc.create_card(self.did, "task", "Tarefa", complexity="low", impact="low", risk="low",
                                     justification="texto apenas", assignee="developer-agent")
-        crit = self.svc.add_criterion(self.did, "prd", "funciona", card_id=card)
+        crit = self.svc.add_criterion(self.did, "prd", "funciona", card_id=card, actor="planner-agent")
         self.svc.move_card(card, "dev", "developer-agent")
         self.svc.add_evidence(self.did, "commit", "diff", card_id=card, commit_sha="abc1234", author="developer-agent")
         self.svc.move_card(card, "security", "developer-agent")

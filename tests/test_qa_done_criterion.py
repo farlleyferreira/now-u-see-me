@@ -36,7 +36,7 @@ class QaDoneCriterionTest(TempHome):
     def done_card(self, open_criterion=False):
         card = self.svc.create_card(self.did, "task", "done card", assignee="developer-agent",
                                     complexity="low", impact="low", risk="low", justification="changes foo.py")
-        crit = self.svc.add_criterion(self.did, "prd", "works", card_id=card)
+        crit = self.svc.add_criterion(self.did, "prd", "works", card_id=card, actor="planner-agent")
         self.svc.move_card(card, "dev", actor="developer-agent")
         self.svc.add_evidence(self.did, "commit", "diff", card_id=card, commit_sha="abc1234",
                               author="developer-agent")
@@ -51,7 +51,7 @@ class QaDoneCriterionTest(TempHome):
         self.assertEqual(self.col(card), "done")
         open_crit = None
         if open_criterion:
-            open_crit = self.svc.add_criterion(self.did, "prd", "post-done open criterion", card_id=card)
+            open_crit = self.svc.add_criterion(self.did, "prd", "post-done open criterion", card_id=card, actor="planner-agent")
         return card, open_crit
 
     def test_qa_refused_on_done_card_without_open_criteria(self):

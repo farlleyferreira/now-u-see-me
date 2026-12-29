@@ -62,8 +62,9 @@ TOOLS = {
                        "security/qa. Evidence rules are enforced. Evaluation cards (is_evaluation) move only "
                        "planned→done, only by scout-agent, in any open phase.",
                        _obj(["card_id", "to_column", "actor"], card_id=S, to_column=S, actor=S, reason=S)),
-    "nusm_add_criterion": ("Add an acceptance criterion traced to the PRD or TRD.",
-                           _obj(["demand_id", "source", "text"], demand_id=S, text=S, card_id=S,
+    "nusm_add_criterion": ("Add an acceptance criterion traced to the PRD or TRD (product, architect, planner, qa "
+                           "or manager).",
+                           _obj(["demand_id", "source", "text", "actor"], demand_id=S, text=S, card_id=S, actor=S,
                                 source={"type": "string", "enum": ["prd", "trd"]})),
     "nusm_set_criterion": ("Set a criterion to verified/failed/open; verified requires an evidence id.",
                            _obj(["criterion_id", "status", "actor"], criterion_id=S, evidence_id=S, actor=S,
@@ -171,7 +172,8 @@ def call(svc: Service, name: str, a: dict):
         svc.move_card(a["card_id"], a["to_column"], a["actor"], a.get("reason"))
         return {"column": a["to_column"]}
     if name == "nusm_add_criterion":
-        return {"criterion_id": svc.add_criterion(a["demand_id"], a["source"], a["text"], a.get("card_id"))}
+        return {"criterion_id": svc.add_criterion(a["demand_id"], a["source"], a["text"], a.get("card_id"),
+                                                  actor=a.get("actor"))}
     if name == "nusm_set_criterion":
         svc.set_criterion(a["criterion_id"], a["status"], a.get("evidence_id"), a["actor"])
         return {"status": a["status"]}

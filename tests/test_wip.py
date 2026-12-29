@@ -140,7 +140,7 @@ class CardDepTest(WipBase):
         self.svc.move_card(self.c1, "security", "developer-agent")
         self.svc.add_evidence(self.did, "security_scan", b"ok", card_id=self.c1, author="security-agent")
         self.svc.move_card(self.c1, "qa", "security-agent")
-        crit_id = self.svc.add_criterion(self.did, "prd", "it works", card_id=self.c1)
+        crit_id = self.svc.add_criterion(self.did, "prd", "it works", card_id=self.c1, actor="planner-agent")
         ev_id = self.svc.add_evidence(self.did, "test_result", b"pass", card_id=self.c1, author="qa-agent")
         self.svc.set_criterion(crit_id, "verified", ev_id, "qa-agent")
         self.svc.move_card(self.c1, "validation", "qa-agent")

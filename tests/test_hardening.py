@@ -129,6 +129,39 @@ class FindingsTest(TempHome):
         self.assertFalse(home.exists())
 
 
+class DowngradeAndCapTest(TempHome):
+    """FINDING-L16 (explicit DOWN with a verified backup) and FINDING-METRICS-B-LOW (capped missing text)."""
+
+    def test_downgrade_backs_up_then_drops_newer_tables(self):
+        from nowuseeme import store as store_mod
+        st = Store(paths.db_path())
+        st.conn.execute("INSERT INTO notifications(id, item_kind, item_ref, sent_at) VALUES ('n1','pending_gate','g',1)")
+        backup = st.downgrade(8, self.home / "bk")
+        self.assertTrue(backup.is_file())
+        self.assertEqual(Path(str(backup) + ".sha256").read_text(encoding="utf-8"), store_mod._sha_file(backup))
+        self.assertEqual(st.schema_version(), 8)
+        tables = {r[0] for r in st.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for gone in ("atlas_rules", "cycle_snapshots", "threat_models", "notifications", "dispatcher_items"):
+            self.assertNotIn(gone, tables)
+        self.assertNotIn("is_kit_cycle", {r[1] for r in st.conn.execute("PRAGMA table_info(demands)")})
+        with self.assertRaises(ValueError):
+            st.downgrade(3, self.home / "bk")
+        st.close()
+        st = Store(paths.db_path())  # this kit upgrades it back
+        self.assertEqual(st.schema_version(), store_mod.SCHEMA_VERSION)
+        st.close()
+        old = sqlite3.connect(str(backup))
+        self.assertEqual(old.execute("SELECT count(*) FROM notifications").fetchone()[0], 1)
+        old.close()
+
+    def test_missing_text_is_capped(self):
+        from nowuseeme import report
+        text = report._capped_join([f"c{i}" for i in range(25)])
+        self.assertEqual(text.count(";"), 10)
+        self.assertTrue(text.endswith("… e mais 15"))
+        self.assertEqual(report._capped_join(["a", "b"]), "a; b")
+
+
 class HookDaemonBodyCapTest(unittest.TestCase):
     def test_oversized_body_is_refused_after_auth(self):
         from nowuseeme import hook_daemon

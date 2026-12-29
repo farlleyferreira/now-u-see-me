@@ -166,7 +166,7 @@ class CycleWorkflowBase(TempHome):
     def close_card(self):
         card = self.svc.create_card(self.did, "task", "Tarefa", assignee="developer-agent",
                                     complexity="low", impact="low", risk="low", justification="arquivo x")
-        crit = self.svc.add_criterion(self.did, "prd", "funciona", card_id=card)
+        crit = self.svc.add_criterion(self.did, "prd", "funciona", card_id=card, actor="planner-agent")
         self.svc.move_card(card, "dev", "developer-agent")
         self.svc.add_evidence(self.did, "commit", "diff", card_id=card, commit_sha="abc1234",
                               author="developer-agent")
@@ -346,7 +346,7 @@ class KitCycleTest(TempHome):
         svc.advance_phase(did, "product-agent")
         card = svc.create_card(did, "task", "Tarefa", assignee="developer-agent", complexity="low",
                                impact="low", risk="low", justification="arquivo x")
-        crit = svc.add_criterion(did, "prd", "funciona", card_id=card)
+        crit = svc.add_criterion(did, "prd", "funciona", card_id=card, actor="planner-agent")
         svc.move_card(card, "dev", "developer-agent")
         svc.add_evidence(did, "commit", "diff", card_id=card, commit_sha="abc1234", author="developer-agent")
         svc.move_card(card, "security", "developer-agent")

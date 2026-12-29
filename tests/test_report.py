@@ -33,7 +33,7 @@ class ReportTest(TempHome):
     def _task_through(self, title, bounce):
         t = self.svc.create_card(self.did, "task", title, complexity="low", impact="low", risk="low",
                                  justification="changes test files")
-        crit = self.svc.add_criterion(self.did, "prd", "c", card_id=t)
+        crit = self.svc.add_criterion(self.did, "prd", "c", card_id=t, actor="planner-agent")
         self.svc.move_card(t, "dev", "developer-agent")
         self.svc.add_evidence(self.did, "commit", "d", card_id=t, commit_sha="a", author="developer-agent")
         self.svc.move_card(t, "security", "developer-agent")

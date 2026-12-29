@@ -112,7 +112,7 @@ class RolesTest(Base):
         self.svc.advance_phase(self.did, "product-agent")
         self.task = self.svc.create_card(self.did, "task", "x", complexity="low", impact="low", risk="low",
                                          justification="changes test files")
-        self.crit = self.svc.add_criterion(self.did, "prd", "c", card_id=self.task)
+        self.crit = self.svc.add_criterion(self.did, "prd", "c", card_id=self.task, actor="planner-agent")
 
     def to_qa(self):
         self.svc.move_card(self.task, "dev", "developer-agent")

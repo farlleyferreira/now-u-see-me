@@ -44,7 +44,7 @@ class ClaimsTest(TempHome):
             "empty": self.svc.add_claim(self.did, "product-agent", "x", "file_line", ""),
             "test_none": self.svc.add_claim(self.did, "qa-agent", "x", "test", "test_login"),
         }
-        crit = self.svc.add_criterion(self.did, "prd", "401 on bad password")
+        crit = self.svc.add_criterion(self.did, "prd", "401 on bad password", actor="planner-agent")
         c["crit_ok"] = self.svc.add_claim(self.did, "qa-agent", "x", "criterion", crit)
         self.svc.add_evidence(self.did, "test_result", "test_login: passed", author="qa-agent")
         c["test_ok"] = self.svc.add_claim(self.did, "qa-agent", "x", "test", "test_login")
@@ -69,7 +69,7 @@ class ClaimsTest(TempHome):
         sha2 = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True, text=True,
                               check=True).stdout.strip()
         (self.repo / "src" / "svc.py").write_text("short\n", encoding="utf-8")  # drift after the pinned commit
-        crit = self.svc.add_criterion(self.did, "prd", "c")
+        crit = self.svc.add_criterion(self.did, "prd", "c", actor="planner-agent")
         ev = self.svc.add_evidence(self.did, "log", "x", author="scout-agent")
         add = lambda kind, ref: self.svc.add_claim(self.did, "qa-agent", "x", kind, ref)  # noqa: E731
         c = {

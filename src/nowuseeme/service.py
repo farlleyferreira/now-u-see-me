@@ -33,6 +33,12 @@ _APPROVAL_WORDS = re.compile(
     r"(?i)\b(approv\w*|aprov\w*|ok|okay|sim|yes|lgtm|go ahead|pode seguir|pode prosseguir|segue|seguir|"
     r"de acordo|concordo|fechado|manda ver|adelante|s[ií] ?,? ?aprobado|aprobad\w*)\b")
 
+# FINDING-QA-DONE-PRE: who may add acceptance criteria and who may advance a phase. Builders (developer, security)
+# and observers (scout, data) never do either; QA adds the criteria its verification needs.
+CRITERION_AUTHORS = {"product-agent", "architect-agent", "planner-agent", "qa-agent", "manager-agent", "operator"}
+PHASE_ADVANCERS = {"product-agent", "architect-agent", "planner-agent", "manager-agent", "operator",
+                   "assistant-proxy"}
+
 # Who may record which evidence, and who may move a card out of each column.
 EVIDENCE_ROLES = {
     "commit": {"developer-agent"},
@@ -507,6 +513,8 @@ class Service:
         }
 
     def advance_phase(self, demand_id, actor) -> str:
+        if actor not in PHASE_ADVANCERS:
+            raise Refused("wrong_role", f"phases are advanced by {sorted(PHASE_ADVANCERS)}, not {actor!r}")
         d = self._demand(demand_id)
         if d["status"] != "open":
             raise Refused("closed", f"demand is {d['status']}")
@@ -902,7 +910,9 @@ class Service:
                                       "actor": "manager-agent", "reason": None, "created_at": now()}),
         ]
 
-    def add_criterion(self, demand_id, source, text, card_id=None) -> str:
+    def add_criterion(self, demand_id, source, text, card_id=None, actor=None) -> str:
+        if actor not in CRITERION_AUTHORS:
+            raise Refused("wrong_role", f"acceptance criteria are added by {sorted(CRITERION_AUTHORS)}, not {actor!r}")
         self._demand(demand_id)
         self._choice("source", source, CRITERION_SOURCES)
         if card_id is not None and self._card(card_id)["demand_id"] != demand_id:

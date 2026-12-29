@@ -88,7 +88,7 @@ plan_review → execution → validation → ready_for_merge`.
    board). After the approval, the owner of the next step advances the phase with `nusm_advance_phase`:
    - summary approved (lean): `product-agent` advances (→ `execution`), creates the task card(s)
      (`nusm_create_card(level="task", assignee="developer-agent", complexity, impact, risk, justification)`), adds
-     each acceptance criterion to its card (`nusm_add_criterion(source="prd", card_id=...)`), then mentions
+     each acceptance criterion to its card (`nusm_add_criterion(source="prd", card_id=..., actor=<you>)`), then mentions
      `@developer-agent` with the card id.
    - PRD approved: `product-agent` advances (→ `assessment`) and mentions `@architect-agent`. The architect advances
      (→ `trd_draft`), always saves the human `trd` in pt-BR AND `trd_agent`, advances (→ `trd_review`) and asks the

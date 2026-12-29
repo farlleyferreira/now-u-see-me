@@ -159,6 +159,18 @@ _UPGRADES = {
 }
 
 
+# FINDING-L16: explicit DOWN steps for the versions that added tables/columns, newest first per version.
+# Rolling back drops that data, so Store.downgrade always writes a verified backup first.
+_DOWNGRADES = {
+    13: ["DROP TABLE IF EXISTS card_audits", "DROP TABLE IF EXISTS dispatcher_items"],
+    12: ["DROP TABLE IF EXISTS notifications"],
+    11: ["DROP TABLE IF EXISTS security_findings", "DROP TABLE IF EXISTS threat_models"],
+    10: ["DROP TABLE IF EXISTS cycle_snapshots", "ALTER TABLE demands DROP COLUMN is_kit_cycle"],
+    9: ["DROP TABLE IF EXISTS atlas_tech", "DROP TABLE IF EXISTS atlas_rules"],
+}
+MIN_DOWNGRADE = min(_DOWNGRADES) - 1
+
+
 def _sha_file(p: Path) -> str:
     h = hashlib.sha256()
     with open(p, "rb") as f:
@@ -264,6 +276,34 @@ class Store:
                     if is_kit_root(row["root"]):
                         c.execute("UPDATE demands SET is_kit_cycle=1 WHERE project_id=?", (row["id"],))
             c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+
+    def downgrade(self, to_version: int, backup_dir: Path) -> Path:
+        """Roll the schema back to ``to_version`` (>= MIN_DOWNGRADE) for an older kit; returns the backup path.
+
+        A consistent backup with its .sha256 sidecar is written before anything is dropped, so
+        `now-u-see-me restore <backup>` brings the dropped data back.
+        """
+        current = self.schema_version()
+        if not MIN_DOWNGRADE <= to_version < current:
+            raise ValueError(f"cannot downgrade from v{current} to v{to_version} (supported down to v{MIN_DOWNGRADE})")
+        backup_dir = Path(backup_dir)
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        target = backup_dir / f"nowuseeme-v{current}-pre-downgrade-{int(time.time())}.db"
+        dst = sqlite3.connect(str(target))
+        with dst:
+            self.conn.backup(dst)
+        dst.close()
+        Path(str(target) + ".sha256").write_text(_sha_file(target), encoding="utf-8")
+        with self.write() as c:
+            for version in range(current, to_version, -1):
+                for stmt in _DOWNGRADES.get(version, []):
+                    if stmt.startswith("ALTER TABLE demands DROP COLUMN"):
+                        cols = {r[1] for r in c.execute("PRAGMA table_info(demands)")}
+                        if "is_kit_cycle" not in cols:
+                            continue
+                    c.execute(stmt)
+            c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(to_version),))
+        return target
 
     def _self_heal(self) -> None:
         """FINDING-L22: a database already marked at the current version may still miss tables or columns

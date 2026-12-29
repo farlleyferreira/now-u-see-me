@@ -118,7 +118,7 @@ class McpTest(TempHome):
         self.assertEqual(self.svc.store.conn.execute("SELECT count(*) FROM cards").fetchone()[0], 0)
 
     def test_mcp_refusal_is_error(self):
-        out, raw = self.tool("nusm_advance_phase", demand_id="nope", actor="x")
+        out, raw = self.tool("nusm_advance_phase", demand_id="nope", actor="product-agent")
         self.assertTrue(raw["isError"])
         self.assertIn("REFUSED(unknown_demand)", raw["content"][0]["text"])
 
@@ -146,7 +146,7 @@ class McpTest(TempHome):
         card = self.tool("nusm_create_card", demand_id=did, level="task", title="Label", complexity="low",
                          impact="low", risk="low", justification="changes label in index.html")[0]["card_id"]
         crit = self.tool("nusm_add_criterion", demand_id=did, source="prd", text="Label reads Sign in",
-                         card_id=card)[0]["criterion_id"]
+                         card_id=card, actor="product-agent")[0]["criterion_id"]
         self.tool("nusm_move_card", card_id=card, to_column="dev", actor="developer-agent")
         self.tool("nusm_add_evidence", demand_id=did, kind="commit", data="diff", card_id=card, commit_sha="abc", author="developer-agent")
         self.tool("nusm_move_card", card_id=card, to_column="security", actor="developer-agent")

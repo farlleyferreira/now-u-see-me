@@ -945,6 +945,18 @@ def _card_execution_start(c, demand_id: str, card_id: str):
     return row[0] if row is not None else None
 
 
+MISSING_MAX_ITEMS = 10
+
+
+def _capped_join(items, sep: str = "; ", limit: int = MISSING_MAX_ITEMS) -> str:
+    """FINDING-METRICS-B-LOW: a 'missing' text lists at most ``limit`` items, then says how many were left out."""
+    items = list(items)
+    text = sep.join(items[:limit])
+    if len(items) > limit:
+        text += f"{sep}… e mais {len(items) - limit}"
+    return text
+
+
 def compute_flow_funnel(store: Store, demand_id: str) -> dict:
     """Flow funnel (#92) per card and per demand from DB rows only.
 
@@ -1058,7 +1070,7 @@ def compute_flow_funnel(store: Store, demand_id: str) -> dict:
         unmeasured = [(cid, c["missing"].get(missing_key) or "sem medição")
                       for cid, c in cards.items() if c[field] is None]
         if unmeasured:
-            detail = "; ".join(f"{cid}: {reason}" for cid, reason in unmeasured)
+            detail = _capped_join(f"{cid}: {reason}" for cid, reason in unmeasured)
             return {"value": None, "cards": len(measured),
                     "missing": "demanda parcial (agregado não somado): " + detail}
         return {"value": sum(measured), "cards": len(measured), "missing": None}
@@ -1183,7 +1195,7 @@ def compute_estimated_cost(store: Store, demand_id: str) -> dict:
         costs = [v["cost"] for v in by_member.values()]
         if any(v is None for v in costs):
             reasons = [v["missing"] for v in by_member.values() if v["missing"]]
-            total_missing = "; ".join(dict.fromkeys(reasons)) or "custo incompleto: execuções sem preço"
+            total_missing = _capped_join(dict.fromkeys(reasons)) or "custo incompleto: execuções sem preço"
         else:
             total = sum(costs)
             if not _is_finite_number(total):
