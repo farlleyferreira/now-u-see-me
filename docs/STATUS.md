@@ -3,23 +3,21 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
-## Estado atual (2026-12-29) — v1.0: ciclo FECHADO (`ready_for_merge`)
+## Estado atual (2026-12-29) — v1.0.0: ciclo fechado, integrado na `main` e tag publicada
 
-Branch `nusm/dem_4c45a8fc7d3d` publicado no GitHub; `main` ainda em `832c350` (merge é decisão do operador).
-Suíte: **736 testes aprovados, 2 pulados**. Demanda `dem_4c45a8fc7d3d`: **`ready_for_merge`**, 33/33 cards de tarefa
-`done`, gates `prd`, `trd` (v7) e `plan_review` **aprovados pelo operador** (mensagens 523 e 524).
+Branch `nusm/dem_4c45a8fc7d3d` integrado por fast-forward na `main`; tag `v1.0.0` dispara o workflow de release
+(guardas de termos, SemVer, build + testes na wheel, PyPI por Trusted Publisher, GitHub Release).
+Versão no repo: `1.0.0` (`pyproject.toml`, `nowuseeme.__version__`). Suíte: **736 testes aprovados, 2 pulados**.
 
-**Afirmações (verificação refeita no HEAD):** 525 verificadas, 7 contraditas, 23 não verificáveis. As 7
-contraditas são afirmações históricas que citam um SHA de 39 dígitos (`912167446b3c6c2580f1a5123059949705150e4`);
-são registro histórico, não defeito aberto.
+Demanda `dem_4c45a8fc7d3d`: `ready_for_merge`, 33/33 tarefas e 9/9 épicos `done`; gates `prd`, `trd` (v7) e
+`plan_review` aprovados pelo operador (mensagens 523 e 524).
 
-**Pendências (dependem do operador):**
-1. Decidir a integração: merge do branch na `main` (com ou sem tag `v1.0.0`). O `pyproject.toml` ainda está em
-   `0.1.0.dev0`; a publicação no PyPI exige Trusted Publisher configurado pelo operador e o `gh` local não está
-   autenticado.
-2. 4 épicos (`EP-03`, `EP-04`, `EP-05`, `EP-07`) aparecem como `planned` no board embora todas as tarefas filhas
-   estejam `done` — inconsistência de exibição; o fechamento automático de épico não pegou esses casos e, fora da
-   fase `execution`, card não se move. Afeta só o board, não o relatório.
+**Afirmações (verificacao no HEAD):** 525 verificadas, 7 contraditas (historicas, citam SHA de 39 digitos
+`912167446b3c6c2580f1a5123059949705150e4`), 23 nao verificaveis (execucoes de teste).
+
+**Feito no fechamento:** 4 epicos que estavam `planned` com todas as tarefas `done` foram fechados pelo kit
+(`Service._commit("transition", ...)`, ator manager-agent, com autorizacao do operador); relatorio final
+exportado em `docs/now-u-see-me/dem_4c45a8fc7d3d/report.html`.
 
 **Feito nesta rodada (itens 1–12 pedidos pelo operador):**
 - Correção da QA em card concluído com critério aberto (`761621b`); AC-04 fechado (`crt_8c46fc524bbe`).

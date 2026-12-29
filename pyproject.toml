@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "now-u-see-me"
-version = "0.1.0.dev0"
+version = "1.0.0"
 description = "A runtime-agnostic team of nine AI agents that takes a software demand from interview to ready-for-merge in a single thread."
 readme = "README.md"
 license = "Apache-2.0"
