@@ -5,13 +5,20 @@
 
 ## Estado atual (2026-12-29) — v1.0: execução concluída, aguardando aprovações do operador
 
-Branch `nusm/dem_4c45a8fc7d3d` (publicado no GitHub; `main` ainda em `832c350`). Suíte: **731+ testes passando**.
+Branch `nusm/dem_4c45a8fc7d3d` (publicado no GitHub; `main` ainda em `832c350`). Suíte: **736 testes aprovados, 2 pulados**.
 
 **Demanda `dem_4c45a8fc7d3d`:** fase `execution`, **33/33 cards `done`**, AC-04 verificado (176/176 itens da
 matriz de paridade no escopo = DONE).
 
+**Últimos achados fechados (`082d947`, `efafc60`):**
+- L16: reversão de esquema explícita v13→v8 (`Store.downgrade`), sempre após backup com `.sha256`; restauração
+  verificada de ponta a ponta (dump e integridade iguais ao estado anterior) em `tests/test_hardening.py`.
+- METRICS-B-LOW: textos de "ausente" limitados a 10 itens, depois "… e mais N".
+- QA-DONE-PRE: papéis verificados em `add_criterion`/`advance_phase`; em card `done` a QA só fecha critério que
+  já estava aberto (nem cria nem reabre) — `service.add_criterion`/`set_criterion`, `tests/test_qa_done_criterion.py`.
+
 **Pendências que dependem do operador (só ele pode fazer):**
-1. Aprovar o **TRD v4** e o gate **plan_review** (pulado: foi ativado depois que a demanda já tinha passado da fase).
+1. Aprovar o **TRD v6** e o gate **plan_review**. (pulado: foi ativado depois que a demanda já tinha passado da fase).
    Os dois aparecem no board como gates pendentes, com os botões Aprovar e Rejeitar.
 2. Depois disso: o manager avança `execution → validation → ready_for_merge` e publica o relatório; reexportar
    os documentos (`now-u-see-me export dem_4c45a8fc7d3d --root .`); merge na `main` e push.

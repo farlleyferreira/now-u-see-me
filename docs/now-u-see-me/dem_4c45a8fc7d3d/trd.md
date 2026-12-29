@@ -1,31 +1,40 @@
-<!-- nowuseeme: kind=trd version=4 sha256=24ebeadc824c76c2ed0acb264e22970599a6a88982f2e609a76c09d90e837794 -->
-# TRD — Plano de Implementação v1.0 (versão 4)
+<!-- nowuseeme: kind=trd version=7 sha256=f217cac8ed0060eb91877381da94c72af585d97e40a50c5793ebee698c079579 -->
+# TRD — Plano de Implementação v1.0 (versão 7)
 
 **Demanda:** dem_4c45a8fc7d3d  
-**Versão do TRD:** 4  
-**SHA de referência:** c6d79ef0c0365bd53eb6002c005110e7a5a8f3fd  
+**Versão do TRD:** 7  
+**SHA de referência:** efafc6084822e6b8ad0b1d9b6447f3187d6f27ce  
 **Data:** 2026-12-29  
 **Trilha:** standard  
 **Autor:** architect-agent  
 
 ---
 
-## 1. Objetivo
+## 1. Objetivo e escopo
 
-Este documento atualiza o TRD v3 com as decisões implementadas nos commits posteriores ao SHA b974334 que ainda não estavam documentadas. As correções da v3 permanecem integralmente válidas. As adições desta versão (v4) são:
+Este é o TRD completo e autocontido da demanda dem_4c45a8fc7d3d: consolida todas as decisões de arquitetura AD-01 a AD-34, o histórico de migrações do esquema até a versão 13, a matriz de rastreabilidade com os critérios de aceite, o inventário de componentes e o estado dos achados. Nenhuma seção depende de documento externo ou de versão anterior.
 
-- **AD-25 (CARD-METRICS-B):** funil de fluxo (#92) e custo estimado por card/membro (#100) em `report.py`; sem preços padrão; agregados parciais honestos com `—` nomeando a fonte ausente (commits 6179311 + fe783eb).
-- **AD-26 (CARD-QA-CRITERIA-DONE):** turno de fechamento de critério QA em card `done` com critério aberto; card não pode ser movido nesse turno (commit 761621b).
-- **AD-27 (fix/claims):** verificador de claims aprimorado — parsa múltiplos intervalos de linhas, listas, commits fixados e IDs de evidências; uma claim só é `verified` quando toda referência confere (commit 27981e6).
-- **AD-28 (fix/security):** endurecimento de segurança fechando achados L6–L43 e M1–M12 (commit 94776ba); resumo dos 30 achados corrigidos.
-- **AD-29 (fix/guard):** guarda de infraestrutura em `hook.py` — agentes não podem tocar configurações/perfis do Hermes, o launcher ou os dados do kit; escrita restrita ao projeto ou ao scratch da sessão; `nusm_register_project` e `nusm_open_demand` bloqueados para agentes (commit b7b7af2).
-- **AD-30 (fix/providers):** tabela de modelos por provedor (`STRONG`/`CHEAP`) com override em `config.json`; detecção de quota ampliada para `usage_limit`, `rate-limit` e `retry after` (commit b7b7af2).
-- **AD-31 (feat/flow):** decisões tardias de gate — `Service.late_gates()` oferece ao operador gates que a demanda passou sem aprovação do documento mais recente; board exibe gate tardio (commit 86bde8c).
-- **AD-32 (feat/flow):** TRD-update step — toda `architect_validation` deve declarar `trd: unchanged` ou `trd: vN`; ciclo não sai de execução enquanto o TRD mais recente não estiver aprovado (commit 86bde8c).
-- **AD-33 (feat/flow):** board iniciado com `CREATE_BREAKAWAY_FROM_JOB` no Windows; sobrevive ao agente/MCP server que o iniciou (commit 86bde8c).
-- **AD-34 (fix/supply-chain):** CI/release com privilégio mínimo e todas as actions do GitHub fixadas a SHAs completos (commit b7b7af2).
+Esta versão 7 é uma revisão documental: o conteúdo técnico, as decisões AD-01 a AD-34, os achados fechados e a verificação são os mesmos da versão 6; as referências de código deixam de indicar números de linha e passam a indicar arquivo + função/símbolo ou commit.
 
-As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica, AD-15 `parse_learning`, AD-16 `meta.schema_version` + sidecar `.sha256`, atlas com `.drawio`, endurecimento AC-12, FINDING-M17, schema v13) permanecem válidas.
+O documento descreve o estado do código no commit efafc6084822e6b8ad0b1d9b6447f3187d6f27ce (HEAD):
+
+- **AD-01 a AD-24:** decisões já implementadas nas versões anteriores do TRD (SOULs em arquivo, roteamento de skills, hook daemon, multi-board, exportação HTML, gate plan_review, CLI de cards, WIP/dependências, adapters, release, doctor, skills de papel, restart_phase, auto-sessão, aprendizado por ciclo, ciclos históricos, atlas com drawio, endurecimento de segurança, FINDING-M17, métricas de relatório, notificações, dispatcher/flow ops, página de saúde, README e Codex).
+- **AD-25:** funil de fluxo (#92) e custo estimado por card/membro (#100) em `report.py`; sem preços padrão; agregados parciais honestos com `—` nomeando a fonte ausente; lista de detalhes ausentes limitada a 10 itens com «… e mais N» (commits 6179311, fe783eb; limite consolidado em efafc60).
+- **AD-26:** turno de fechamento de critério QA em card `done` estritamente restrito a fechar critério `open` existente com evidência; QA não pode criar nem reabrir critério em card concluído e não pode mover o card (commits 761621b, efafc60).
+- **AD-27:** verificador de claims aprimorado — intervalos de linhas, listas, commits fixados e IDs de evidências; uma claim só é `verified` quando toda referência confere (commit 27981e6).
+- **AD-28:** endurecimento de segurança fechando achados L6–L43 e M1–M12 (commit 94776ba).
+- **AD-29:** guarda de infraestrutura em `hook.py` — agentes não podem tocar configurações/perfis do Hermes, o launcher ou os dados do kit; escrita restrita ao projeto ou ao scratch da sessão; `nusm_register_project` e `nusm_open_demand` bloqueados para agentes (commit b7b7af2).
+- **AD-30:** tabela de modelos por provedor (`STRONG`/`CHEAP`) com override em `config.json`; detecção de quota ampliada (commit b7b7af2).
+- **AD-31:** decisões tardias de gate — `Service.late_gates()` oferece ao operador gates que a demanda passou sem aprovação do documento mais recente; board exibe gate tardio (commit 86bde8c).
+- **AD-32:** TRD-update step — toda `architect_validation` deve declarar `trd: unchanged` ou `trd: vN`; ciclo não sai de execução enquanto o TRD mais recente não estiver aprovado (commit 86bde8c).
+- **AD-33:** board iniciado com `CREATE_BREAKAWAY_FROM_JOB` no Windows; sobrevive ao agente/MCP server que o iniciou (commit 86bde8c).
+- **AD-34:** CI/release com privilégio mínimo e todas as actions do GitHub fixadas a SHAs completos (commit b7b7af2).
+
+**Correções consolidadas nesta versão (commit efafc60):**
+
+1. **QA em card `done`:** `Service.add_criterion()` recusa `qa-agent` em card `done` (`wrong_column`); `Service.set_criterion()` em card `done` recusa qualquer critério que não esteja `open` ou qualquer pedido de status `open` — QA apenas fecha critério `open` existente com evidência `test_result` (ou `product_validation` para critério de PRD). `tests/test_qa_done_criterion.py` cobre criação e reabertura recusadas.
+2. **Reversão `Store.downgrade`:** passos DOWN explícitos 13..9, alvo mínimo 8; backup SQLite consistente + sidecar `.sha256` antes do DDL destrutivo; `tests/test_hardening.py` restaura o backup de ponta a ponta via `backup.restore()` e compara `iterdump` pré-downgrade e `PRAGMA integrity_check`.
+3. **Lista de ausentes limitada a 10 itens:** `_capped_join()` com `MISSING_MAX_ITEMS=10` exibe 10 itens e «… e mais N»; usado no agregado parcial do funil e no custo total incompleto (após deduplicar motivos).
 
 ---
 
@@ -66,7 +75,7 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 **Decisão:**
 - Arquivo: `src/nowuseeme/hook_daemon.py`
 - Porta: `localhost:18766`; stdlib apenas: `http.server` + `threading`
-- Token no pidfile `{NUSM_HOME}/hook-daemon.pid` (JSON: pid, port, token) com permissões 0o600; diretório 0o700
+- Pidfile `{NUSM_HOME}/hook-daemon.pid` (JSON: pid, port, token) com permissões 0o600; diretório 0o700
 - `hook_client`: auto-start via `Popen(start_new_session=True)`; Windows: `DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP`
 - Conexão SQLite persistente (WAL, `check_same_thread=False`); `idle_timeout=30min`
 - Doctor: `GET /health`; `--fix` reinicia
@@ -88,7 +97,7 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 - `operator_id` lido de `NUSM_OPERATOR` env (`get_operator_id()` em `board.py`; padrão: `'default'`)
 - Teste de isolamento: `tests/test_board_isolation.py`
 
-**Divergência corrigida (v1 → v2):** A v1 descrevia `ALTER TABLE board_sessions ADD operator_id` e `port INTEGER UNIQUE`; a implementação real é uma `CREATE TABLE` completa em `_UPGRADES[7]` (`store.py`).
+**Reconciliação:** a implementação real é uma `CREATE TABLE` completa em `_UPGRADES[7]` (`store.py`), não um `ALTER TABLE`.
 
 **Arquivos afetados:** `src/nowuseeme/board.py`, `src/nowuseeme/store.py` (_UPGRADES[7])
 
@@ -221,11 +230,11 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 - **Reserva atômica**: `reserve()` usa `store.write()`, que executa `BEGIN IMMEDIATE` (`Store.write()` em `store.py`); verifica demanda bloqueada e quota global dentro da mesma transação antes de inserir em `auto_sessions`. A coluna `token` recebe string vazia.
 - **Claim exato do worker**: `dispatch()` abre nova conexão independente no thread worker e executa `UPDATE auto_sessions SET status='running' WHERE id=? AND demand_id=? AND agent=? AND status='reserved'`; se `rowcount=0`, não executa o agente.
 - **Release em finally**: `release(db, token)` chamado em bloco `finally` do worker (`dispatch()` em `auto_session.py`), garantindo status `done` ou `failed` mesmo em exceção.
-- **Token/segredo por stdin**: `_default_runner()` em `auto_session.py` gera `session_secret` via `secrets.token_urlsafe()` e o passa a `hermes.run_agent(..., auto_session_id=session_id, session_secret=*** Em `adapters/hermes.py`, `run_agent()` entrega o segredo ao processo filho por **stdin** (`runner(cmd, input=session_secret, text=True, ...)`, pipe privado apenas para esse filho); o segredo nunca entra em `argv` (`cmd`), nunca entra no ambiente compartilhado (`env` carrega apenas `NUSM_AGENT`, `NUSM_DEMAND` e `NUSM_AUTO_SESSION_ID`) e nunca é persistido no banco (`auto_sessions.token` fica vazio).
+- **Segredo de sessão por stdin**: `_default_runner()` em `auto_session.py` gera o segredo via `secrets.token_urlsafe()` e o passa a `hermes.run_agent` com `auto_session_id` e o segredo de sessão. Em `adapters/hermes.py`, `run_agent()` entrega o segredo ao processo filho por **stdin** (`runner(cmd, input=segredo, text=True, ...)`, pipe privado apenas para esse filho); o segredo nunca entra em `argv` (`cmd`), nunca entra no ambiente compartilhado (`env` carrega apenas `NUSM_AGENT`, `NUSM_DEMAND` e `NUSM_AUTO_SESSION_ID`) e nunca é persistido no banco (`auto_sessions.token` fica vazio).
 - Quota global padrão: 3 sessões concorrentes (`DEFAULT_MAX_CONCURRENT`)
 - **Migração M-06** (`_UPGRADES[8]` em `store.py`): `CREATE TABLE auto_sessions(id, demand_id, agent, token, status CHECK('reserved','running','done','failed'), triggered_by_gate, created_at, finished_at)`
 
-**Correção v3:** a v2 afirmava incorretamente que o `session_secret` não passava por stdin; o código no HEAD o entrega por stdin, como descrito acima.
+**Reconciliação:** o segredo é entregue por stdin, como descrito acima; não passa por `argv`, ambiente nem banco.
 
 **Arquivos afetados:** `src/nowuseeme/auto_session.py`, `src/nowuseeme/adapters/hermes.py`, `src/nowuseeme/store.py` (_UPGRADES[8]), `src/nowuseeme/board.py`
 
@@ -243,7 +252,7 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 - Renderizado no relatório: seção Markdown `## Learning opportunities` em `render_markdown()` com 3 subseções ou `—` se ausente; bloco HTML `Oportunidades de aprendizado` em `render_html()` (pt-BR); exportado em `docs_export.py`.
 - Guia para o manager-agent: `souls/manager-agent.md`, `skills/manager/SKILL.md`, `context.py` (next-step em ready_for_merge).
 
-**Divergência corrigida (v1 → v2):** A v1 não definia a interface de validação; a implementação real usa `parse_learning()` sobre o campo `data` do evidence (armazenado como JSON comprimido com zlib).
+**Interface:** a validação usa `parse_learning()` sobre o campo `data` do evidence (armazenado como JSON comprimido com zlib).
 
 **Arquivos afetados:** `src/nowuseeme/report.py`, `src/nowuseeme/service.py`, `src/nowuseeme/mcp_server.py`
 
@@ -268,10 +277,7 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 
 **Sidecar `.sha256`:** `Store.migrate()` em `store.py` grava, após cada backup pré-migração, `<backup>.db.sha256` com o SHA-256 do arquivo (calculado por `_sha_file()`); `restore()` em `backup.py` exige o sidecar e verifica integridade antes de restaurar.
 
-**Divergências corrigidas (v1 → v2):**
-1. `is_kit_cycle` está em `_UPGRADES[10]` junto com `cycle_snapshots`, não em `_UPGRADES[2]` ou M-02 separado.
-2. O versionamento usa `meta.schema_version`, não `PRAGMA user_version` como citado na v1.
-3. O sidecar `.sha256` foi adicionado na correção do commit d7a912c (depois do commit inicial 511d7d6).
+**Notas de implementação:** `is_kit_cycle` está em `_UPGRADES[10]` junto com `cycle_snapshots`; o versionamento usa `meta.schema_version`; o sidecar `.sha256` foi adicionado na correção do commit d7a912c.
 
 **Arquivos afetados:** `src/nowuseeme/store.py`, `src/nowuseeme/service.py`, `src/nowuseeme/backup.py`, `src/nowuseeme/docs_export.py`, `src/nowuseeme/cli.py`
 
@@ -435,13 +441,14 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 
 ---
 
-### AD-25 — Funil de fluxo (#92) + custo estimado por card/membro (#100) [implementado — commits 6179311, fe783eb]
+### AD-25 — Funil de fluxo (#92) + custo estimado por card/membro (#100) [implementado — commits 6179311, fe783eb; limite de lista em efafc60]
 
 **Card:** `tas_0135135922b0` (DONE). Implementação toda em `report.py` + `tests/test_report_funnel_cost.py`; **sem alteração de schema**.
 
 **Funil de fluxo (#92):**
 - `compute_flow_funnel(store, demand_id)` em `report.py` calcula por card e por demanda os estágios: espera por dependência (via `card_deps` → transições `done`), fila (via `dispatcher_items` `queued`/`claimed`), execução (primeira transição `dev` → primeira transição `done`) e espera humana (via `documents`/`decisions` sem `card_id`, nível de demanda).
 - Todos os números 100% do banco; instrumentação ausente → `None` + `missing` nomeando a fonte; agregado parcial da demanda (algum card sem medição) → `None` + `"demanda parcial (agregado não somado)"` nomeando o card e a fonte.
+- **Lista de ausentes limitada a 10 itens:** `MISSING_MAX_ITEMS=10` e `_capped_join(items, sep="; ", limit=10)` em `report.py`; quando há mais de 10 itens, a saída mostra os 10 primeiros e acrescenta `"; … e mais N"`. Usado em `compute_flow_funnel()` (detalhe do agregado parcial do funil em `report.py`) e em `compute_estimated_cost()` (motivos do custo total incompleto em `report.py`, após `dict.fromkeys` deduplicar motivos repetidos). O limite é por quantidade de itens; o helper materializa a sequência e não impõe teto de caracteres nem de memória. Teste `test_missing_text_is_capped` em `tests/test_hardening.py`: 25 entradas → 10 itens + «… e mais 15»; `["a", "b"]` → `"a; b"`. O teste exercita o helper diretamente, não os dois renderizadores de ponta a ponta.
 - Renderização: seção `## Flow` em `render_markdown()` e seção correspondente em `render_html()` com `—` para dados ausentes e escape de títulos.
 
 **Custo estimado (#100):**
@@ -450,38 +457,43 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 - `compute_estimated_cost(store, demand_id)` em `report.py`: por card, por membro, não atribuído (runs sem `card_id`) e total = tokens × preço/1M da tabela datada; rótulo `"estimado"` + `table_date`; guarda overflow (`math.isfinite`); soma total não finita → `None` + `"custo total excede limite numérico (overflow)"`.
 - Renderização: seção `## Custo estimado` em Markdown e HTML com tabelas por card e por membro; escape de títulos.
 
-**Arquivos afetados:** `src/nowuseeme/report.py`, `tests/test_report_funnel_cost.py`
+**Arquivos afetados:** `src/nowuseeme/report.py`, `tests/test_report_funnel_cost.py`, `tests/test_hardening.py`
 
 **Rastreabilidade:** parity #92 #100
 
 ---
 
-### AD-26 — Turno de fechamento de critério QA em card done [implementado — commit 761621b]
+### AD-26 — Turno de fechamento de critério QA em card done, restrito a critério existente [implementado — commits 761621b, efafc60]
 
 **Card:** `tas_ae67248800ed` (DONE). Extensão de `src/nowuseeme/service.py`; **sem alteração de schema**.
 
-**Problema:** Um critério aberto vinculado a um card `done` nunca podia ser fechado porque `check_turn` recusava `qa-agent` em qualquer coluna fora de `qa`.
+**Problema:** Um critério aberto vinculado a um card `done` nunca podia ser fechado porque `check_turn` recusava `qa-agent` em qualquer coluna fora de `qa`; e um turno de QA em card `done` não podia servir para criar ou reabrir critérios.
 
 **Decisão implementada:**
-- `check_turn()` em `service.py`: única exceção — agente `qa-agent` + coluna do card `done` + existência de pelo menos um critério com `status='open'` naquele card (consulta parametrizada `LIMIT 1`). Sem critério aberto → `wrong_column` como antes.
-- `set_criterion()` inalterado: apenas `qa-agent`; `verified` exige evidência `test_result`; janela fecha quando não resta critério `open`.
-- `move_card()` inalterado: `frm=='done'` → `Refused(illegal_move)` antes de qualquer verificação de papel; nenhum ator pode mover um card `done`.
-- O turno é auditado como qualquer outro turno normal; nenhum branch especial.
-- `developer-agent` e `security-agent` continuam com `wrong_column` em cards `done`.
+- `Service.check_turn()` em `service.py` (exceção para QA em card `done`): única exceção — agente `qa-agent` + coluna do card `done` + existência de pelo menos um critério com `status='open'` naquele card (consulta parametrizada `SELECT 1 FROM criteria WHERE card_id=? AND status='open' LIMIT 1`). Sem critério aberto, ou com critério apenas `failed`/`verified`, → `Refused(wrong_column)` como antes.
+- `Service.add_criterion()` em `service.py`: autores permitidos em `CRITERION_AUTHORS` em `service.py` — `product-agent`, `architect-agent`, `planner-agent`, `qa-agent`, `manager-agent`, `operator`; fora da lista → `Refused(wrong_role)`. Quando `actor == "qa-agent"` e o card está em `done` → `Refused(wrong_column, "QA may only close existing criteria on a done card")`. QA não cria critério em card concluído.
+- `Service.set_criterion()` em `service.py`: somente `qa-agent`; para critério ligado a card `done`, recusa se o critério não está `open` ou se o status pedido é `open` → `Refused(wrong_column, "QA may only close existing open criteria on a done card")`. Assim QA só fecha critério `open` existente (`verified` ou `failed`), nunca reabre nem altera critério já fechado. `verified` exige evidência (`test_result`; ou `product_validation` para critério de origem `prd`).
+- `Service.move_card()` em `service.py`: `frm=='done'` → `Refused(illegal_move)` antes de qualquer verificação de papel; nenhum ator pode mover um card `done`, inclusive no turno de QA.
+- `Service.advance_phase()` em `service.py`: valida `PHASE_ADVANCERS` em `service.py` — `product-agent`, `architect-agent`, `planner-agent`, `manager-agent`, `operator`, `assistant-proxy`; fora da lista → `Refused(wrong_role)`. Estar na lista não substitui os gates.
+- O turno é auditado como qualquer outro turno normal; `hermes.run_agent` chama `check_turn` e segue o runner padrão, sem branch especial.
+- `developer-agent` e `security-agent` continuam com `wrong_column` em cards `done`, mesmo com critério aberto.
+- **MCP:** `nusm_add_criterion` exige `actor` no schema em `mcp_server.py`; a descrição curta lista product, architect, planner, qa e manager e omite `operator`, que o serviço aceita. Observação documental, sem efeito funcional.
+
+**Testes (`tests/test_qa_done_criterion.py`):** `test_qa_cannot_add_or_reopen_criteria_on_done_card` confirma `add_criterion` recusado e reabertura de critério verificado recusada para `qa-agent` em card `done`; `test_qa_refused_on_done_card_without_open_criteria`; `test_qa_allowed_on_done_card_with_open_criterion`; `test_set_criterion_with_test_result_evidence_works_on_done_card`; `test_done_card_cannot_be_moved_in_qa_turn` (6 colunas → `illegal_move`); `test_other_agents_still_refused_on_done_card`; `test_failed_criterion_does_not_allow_qa_on_done_card`.
 
 **Arquivos afetados:** `src/nowuseeme/service.py`, `tests/test_qa_done_criterion.py`
 
-**Rastreabilidade:** CARD-QA-CRITERIA-DONE, crt_8c46fc524bbe
+**Rastreabilidade:** CARD-QA-CRITERIA-DONE, CARD-QA-CRITERIA-DONE (fechamento), crt_8c46fc524bbe
 
 ---
 
 ### AD-27 — Verificador de claims aprimorado [implementado — commit 27981e6]
 
-**Problema:** O verificador anterior só aceitava uma única referência `path:line` por claim; referências como `a.py:10-20; b.py:3,7@<sha>` eram marcadas como `contradicted`.
+**Problema:** O verificador anterior só aceitava uma única referência de arquivo por claim; referências compostas com intervalos/listas de linhas e fixação a commit eram marcadas como `contradicted`.
 
 **Decisão implementada:** Refatoração de `src/nowuseeme/claims.py`; **sem alteração de schema**.
 
-- `_FILE_TOKEN` em `claims.py`: parsa `path:lines` com intervalos (`10-20`), listas (`3,7`) e fixação a commit via `<sha>:path:lines` ou `path:lines@<sha>`.
+- `_FILE_TOKEN` em `claims.py`: parseia referências de arquivo com intervalos de linhas, listas de linhas e fixação a commit (SHA antes ou depois da referência).
 - `_SHA_TOKEN`: verifica bare commit SHAs (misto de dígitos e letras); `_looks_like_sha()` descarta números puros e palavras.
 - `_ID_TOKEN`: verifica IDs `evd_`, `crt_`, `tas_`, `epi_` contra as tabelas do banco (`_ID_TABLE`).
 - Classe `_Repo` em `claims.py`: acesso cacheado ao repositório — `commit_exists()` via `git cat-file -e`, `_names()` via `git ls-tree` ou `git ls-files`.
@@ -548,7 +560,7 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 
 ---
 
-### AD-30 — Tabela de modelos por provedor + override via `config.json` + detecção de quota [implementado — commit b7b7af2]
+### AD-30 — Tabela de modelos por provedor consultoria + override via `config.json` + detecção de quota [implementado — commit b7b7af2]
 
 **Problema:** Sem modelo configurado para `openai-codex` e `nous`, o runtime caía para o modelo padrão do perfil (Anthropic), fazendo toda a cadeia de fallback falhar com mensagem de quota da Anthropic.
 
@@ -570,7 +582,7 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 
 ### AD-31 — Decisões tardias de gate (`Service.late_gates`) [implementado — commit 86bde8c]
 
-**Problema:** Um gate adicionado ao fluxo depois que a demanda já passou aquela fase (p. ex., `plan_review` ativado enquanto `dem_4c45a8fc7d3d` estava em execução) ficava sem decisão registrada, e a demanda só poderia encerrar sem aprovação do operador para aquele gate.
+**Problema:** Um gate adicionado ao fluxo depois que a demanda já passou aquela fase (p. ex., `plan_review` ativado enquanto dem_4c45a8fc7d3d estava em execução) ficava sem decisão registrada, e a demanda só poderia encerrar sem aprovação do operador para aquele gate.
 
 **Decisão implementada:** Extensão de `src/nowuseeme/service.py` e `src/nowuseeme/board.py`; **sem alteração de schema**.
 
@@ -592,7 +604,7 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 
 - `Service._check_trd_line(demand_id, data)` em `service.py`: chamado por `add_evidence()` quando `kind="architect_validation"`. O texto da evidência é varrido por `_TRD_LINE = re.compile(r"(?im)^\s*trd\s*:\s*(unchanged|v(\d+))\b")`.
   - Se a linha `trd:` estiver ausente → `Refused(trd_line_missing)` com mensagem clara.
-  - Se `trd: vN` → verifica se o TRD mais recente da demanda tem version == N; versão errada → `Refused(trd_version_mismatch)`.
+  - Se `trd: vN` → verifica se o TRD mais recente da demanda tem version == N; versão errada → `Refused(trd_stale)`.
 - `Service.advance_phase()` em `service.py`: ao sair de execução (trilha não-lean com TRD existente), verifica `_gate_open(demand_id, "trd")`; TRD não aprovado → `Refused(trd_stale)`.
 - `src/nowuseeme/profiles/souls/architect-agent.md` e `src/nowuseeme/skills/architect/SKILL.md` atualizados com instrução explícita sobre o step.
 
@@ -630,7 +642,7 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 
 **`release.yml`:**
 - `permissions: {}` no nível do workflow (nenhuma permissão padrão).
-- Cada job solicita apenas o que precisa: `sanitise` → `{contents: read}`; `semver` → `{contents: read}`; `build` → `{contents: read}`; `publish` → `{id-token: *** contents: write}` (apenas este job cria release e publica no PyPI).
+- Cada job solicita apenas o que precisa: `sanitise` → `{contents: read}`; `semver` → `{contents: read}`; `build` → `{contents: read}`; `publish` → permissão OIDC de id-token e escrita de contents (apenas este job cria release e publica no PyPI).
 - Forbidden-terms check corrigido: `env.FORBIDDEN_TERMS` movido para nível do job (estava no nível do step, onde `if:` não enxerga variáveis de ambiente daquele mesmo step).
 - Actions fixadas ao mesmo SHA completo do `ci.yml`.
 
@@ -643,7 +655,7 @@ As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica,
 
 ---
 
-## 3. Esquema do Banco de Dados — Histórico de Migrações
+## 3. Esquema do Banco de Dados — Histórico de Migrações e Reversão
 
 O versionamento usa `meta.schema_version` (tabela `meta(key, value)`), lido via `Store.schema_version()` em `store.py` (`SELECT value FROM meta WHERE key='schema_version'`). **Nunca** `PRAGMA user_version`.
 
@@ -665,12 +677,17 @@ Antes de cada migração em banco com dados, `Store.migrate()` cria um backup em
 | v12 | 12 | notifications(id, demand_id, item_kind, item_ref, channel, sent_at, acknowledged_at, batch_id) + índice único ix_notifications_item(item_kind, item_ref) | AD-21 / CARD-NOTIFY |
 | v13 | 13 | dispatcher_items(id, demand_id, card_id, parent_id, status, attempts, ...) + card_audits(id, demand_id, card_id, action, actor, reason, detail, created_at) | AD-22 / CARD-FLOW-OPS |
 
-**Schema permanece em v13 para todos os commits posteriores ao TRD v3 (27981e6, 94776ba, b7b7af2, 86bde8c, c6d79ef).**
+**O schema permanece em v13 no commit de referência efafc60.**
 
-**Notas de reversibilidade:**
-- v7-v13: backup pré-migração com sidecar `.sha256` permite restauração via `backup.restore()`.
-- Reverter schema: `DROP` das tabelas adicionadas + restaurar backup + reabrir `Store` para reaplicar.
-- Nenhum `DOWN` explícito: reversão por restauração de backup (padrão da classe).
+**Reversão de esquema (FINDING-L16, fechado):**
+
+- `Store.downgrade(to_version, backup_dir) -> Path` em `store.py` reverte o esquema para um kit anterior. Aceita `MIN_DOWNGRADE <= to_version < current`, com `MIN_DOWNGRADE = 8` em `store.py`; alvo fora da faixa (p. ex. 3) → `ValueError`.
+- `_DOWNGRADES` em `store.py` define passos DOWN explícitos, do mais novo para o mais antigo: 13 remove `card_audits` e `dispatcher_items`; 12 remove `notifications`; 11 remove `security_findings` e `threat_models`; 10 remove `cycle_snapshots` e a coluna `is_kit_cycle` de `demands`; 9 remove `atlas_tech` e `atlas_rules`.
+- Antes de qualquer DDL destrutivo, `downgrade()` grava um backup SQLite consistente (API `sqlite3.Connection.backup`) em `backup_dir/nowuseeme-v<current>-pre-downgrade-<ts>.db` e o sidecar `.sha256` com `_sha_file()`. Em seguida, na transação de `self.write()`, executa os passos DOWN e atualiza `meta.schema_version` para `to_version`, devolvendo o caminho do backup.
+- A reversão elimina os dados das estruturas removidas; a restauração é feita por `backup.restore(backup, destino, backup_dir)`, que verifica o sidecar `.sha256`. Reabrir com o kit atual recria o esquema na versão 13, mas não restaura os dados descartados.
+- **Verificação de ponta a ponta (`test_downgrade_backs_up_then_drops_newer_tables` em `tests/test_hardening.py`):** num banco v13 com uma notificação inserida, captura `before = list(st.conn.iterdump())`; chama `downgrade(8, ...)`; confere que o backup existe e que o sidecar `.sha256` iguala `_sha_file(backup)`; confere `schema_version()==8` e que `atlas_rules`, `cycle_snapshots`, `threat_models`, `notifications`, `dispatcher_items` e a coluna `is_kit_cycle` foram removidos; rejeita o alvo 3 com `ValueError`; reabre com `Store` e confirma o reupgrade para v13; restaura o backup em `recovered.db` via `restore(backup, recovered_path, self.home / "bk")`; compara `list(recovered.iterdump()) == before` e `PRAGMA integrity_check == "ok"`.
+- **Cobertura:** o teste cobre o caminho 13→8 (portanto todos os passos DOWN 13..9) e a restauração integral. Combinações intermediárias (ex.: 13→10) e versões abaixo de 8 não são exercitadas individualmente.
+- Reverter o esquema não é uma migração nova nem um comando CLI de downgrade; apenas mudar o número da versão deixaria a estrutura incompatível.
 
 ---
 
@@ -699,15 +716,15 @@ Antes de cada migração em banco com dados, `Store.migrate()` cria um backup em
 | AC-19 | AD-15 | tas_62b56494e1b4 | DONE |
 | AC-20 | AD-16 | tas_0fe4f8e7ad34 | DONE |
 
-**Cards adicionais implementados:** AD-20/#91..#112 → CARD-METRICS-A (1368d66, 6f71103); AD-21/#51 #81 → CARD-NOTIFY (fb69651); AD-22/#77 #79 #82 → CARD-FLOW-OPS (0fa3767); AD-23/#103 #65 → CARD-HEALTH-DOCS (4970f20); AD-24/#189 #160 → CARD-README-CODEX (277e3f9); AD-25/#92 #100 → CARD-METRICS-B (6179311, fe783eb); AD-26 → CARD-QA-CRITERIA-DONE (761621b); AD-27 → fix(claims) (27981e6); AD-28 → fix(security) (94776ba); AD-29/AD-30/AD-34 → fix(guard/providers/supply-chain) (b7b7af2); AD-31/AD-32/AD-33 → feat(flow) (86bde8c).
+**Cards adicionais implementados:** AD-20/#91..#112 → CARD-METRICS-A (1368d66, 6f71103); AD-21/#51 #81 → CARD-NOTIFY (fb69651); AD-22/#77 #79 #82 → CARD-FLOW-OPS (0fa3767); AD-23/#103 #65 → CARD-HEALTH-DOCS (4970f20); AD-24/#189 #160 → CARD-README-CODEX (277e3f9); AD-25/#92 #100 → CARD-METRICS-B (6179311, fe783eb; limite de lista em efafc60); AD-26 → CARD-QA-CRITERIA-DONE (761621b, efafc60); AD-27 → fix(claims) (27981e6); AD-28 → fix(security) (94776ba); AD-29/AD-30/AD-34 → fix(guard/providers/supply-chain) (b7b7af2); AD-31/AD-32/AD-33 → feat(flow) (86bde8c).
 
 ---
 
-## 5. Componentes implementados no HEAD (c6d79ef)
+## 5. Componentes implementados no commit de referência (efafc60)
 
 ```
 src/nowuseeme/
-  auto_session.py          AD-14: reserva/dispatch/release atômicos; token por stdin
+  auto_session.py          AD-14: reserva/dispatch/release atômicos; segredo por stdin
   backup.py                AD-16: restore com verificação de sidecar .sha256
   board.py                 AD-04: multi-sessão, /api/sessions, isolamento
                            AD-33: CREATE_BREAKAWAY_FROM_JOB (Windows)
@@ -724,16 +741,20 @@ src/nowuseeme/
   notify.py                AD-21: watchdog de fila humana + recibo durável
   redact.py                AD-18: find_secret_spans, mascaramento
   report.py                AD-15, AD-20, AD-23, AD-25: learning, métricas, health, funil, custo
+                           AD-25: _capped_join MISSING_MAX_ITEMS=10 em report.py
   security.py              AD-18, AD-19: severity_blocks, scanner, triagem
   service.py               AD-04..AD-32: lógica de negócio central
-                           AD-26: check_turn — exceção QA em card done com critério aberto
+                           AD-26: check_turn — QA em card done só com critério open
+                           AD-26: add_criterion e set_criterion — QA não cria nem reabre
+                           AD-26: CRITERION_AUTHORS, PHASE_ADVANCERS em service.py
                            AD-31: late_gates() — gates tardios
                            AD-32: _check_trd_line() — TRD-update step
   skills_router.py         AD-02: route(role, card_type)
   store.py                 v1-v13: migrações, store.write() (BEGIN IMMEDIATE)
+                           AD-L16: _DOWNGRADES e downgrade em store.py
   profiles/souls/*.md      AD-01: 9 SOULs como arquivos
   skills/*/SKILL.md        AD-12, AD-32: skills por papel; architect inclui TRD-update step
-  adapters/hermes.py       AD-09, AD-30: adapter Hermes; session_secret por stdin; modelos por provedor
+  adapters/hermes.py       AD-09, AD-30: adapter Hermes; segredo por stdin; modelos por provedor
   adapters/claude_code.py  AD-09, AD-30: adapter Claude Code
   adapters/codex.py        AD-09, AD-24: capacidades em CAPABILITIES
 .github/workflows/
@@ -745,14 +766,26 @@ scripts/
 
 ---
 
-## 6. Achados abertos (não bloqueantes)
+## 6. Achados
 
-| ID | Descrição | Severidade | Decisão |
-|---|---|---|---|
-| FINDING-L16 | schema v9/v10/v11 sem entrada DOWN explícita | low | padrão da classe |
-| FINDING-METRICS-B-LOW | texto `missing` do agregado parcial concatena cards sem cap de tamanho (exibição apenas) | low | follow-up |
-| FINDING-QA-DONE-PRE | `add_criterion` sem verificação de papel do ator; `advance_phase` sem verificação de papel — pré-existente, fora do escopo dos cards que o detectaram | low | follow-up |
+**Nenhum achado aberto nesta versão.**
 
-**Achados fechados nesta versão (commit 94776ba):** L13, L14, L15, L17, L19–L25, L22, L26, L27, L28, L32, L33, L34, L35, L36, L37, L38, L39, L40, L41, L42, L43, M1, M2, M4, M7, M10, M12. FINDING-M5 e FINDING-M6 fechados por commit b7b7af2 (AD-34).
+**Achados fechados nesta revisão (commit efafc60):**
 
-**Achados fechados em versões anteriores:** FINDING-M17 (AD-19), FINDING-M16 (AD-18).
+| ID | Situação | Fechamento e evidência |
+|---|---|---|
+| FINDING-L16 | FECHADO | `Store.downgrade(to_version, backup_dir)` com passos DOWN explícitos 13..9, alvo mínimo 8, backup SQLite consistente + sidecar `.sha256` antes do DDL e atualização transacional de `meta.schema_version` (`Store.downgrade` e `_DOWNGRADES` em `src/nowuseeme/store.py`). Restauração verificada de ponta a ponta em `test_downgrade_backs_up_then_drops_newer_tables` (`tests/test_hardening.py`): `downgrade(8)`, hash do backup igual a `_sha_file`, estruturas removidas, alvo 3 rejeitado, reupgrade a v13, `backup.restore()` e comparação `iterdump` pré-downgrade + `PRAGMA integrity_check == "ok"`. Cobertura: caminho 13→8; combinações intermediárias e versões <8 não exercitadas. |
+| FINDING-METRICS-B-LOW | FECHADO | Lista de detalhes ausentes limitada a 10 itens: `MISSING_MAX_ITEMS=10` e `_capped_join()` em `src/nowuseeme/report.py` produzem 10 itens + `"; … e mais N"`; usado no missing do agregado parcial do funil em `compute_flow_funnel()` (`report.py`) e no custo total incompleto em `compute_estimated_cost()` após deduplicar motivos. O agregado parcial continua `None` nomeando card e fonte; o limite é de itens, não de caracteres/memória. Teste `test_missing_text_is_capped` em `tests/test_hardening.py`: 25 entradas → 10 itens + «… e mais 15»; lista curta sem corte. O teste exercita o helper diretamente, não os renderizadores de ponta a ponta. |
+| FINDING-QA-DONE-PRE | FECHADO | Papéis validados (`CRITERION_AUTHORS` e `PHASE_ADVANCERS` em `src/nowuseeme/service.py`; `nusm_add_criterion` exige `actor` no schema em `src/nowuseeme/mcp_server.py`, cuja descrição omite `operator`, aceito pelo serviço). QA em card `done` não cria critério (`add_criterion` em `service.py`), não reabre nem altera critério fechado (`set_criterion` em `service.py`), só fecha critério `open` existente com evidência; `check_turn` em `service.py` abre a janela apenas quando existe critério `open`; o card `done` não pode ser movido (`illegal_move`). Testes em `tests/test_qa_done_criterion.py`. |
+
+**Achados fechados no endurecimento de segurança (commit 94776ba):** L13, L14, L15, L17, L19–L25, L22, L26, L27, L28, L32, L33, L34, L35, L36, L37, L38, L39, L40, L41, L42, L43, M1, M2, M4, M7, M10, M12. FINDING-M5 e FINDING-M6 fechados por commit b7b7af2 (AD-34). FINDING-L3, L4, L6, L7 fechados por b7b7af2. FINDING-M17 fechado por AD-19; FINDING-M16 fechado por AD-18.
+
+---
+
+## 7. Verificação desta versão
+
+- **Commit de referência:** efafc6084822e6b8ad0b1d9b6447f3187d6f27ce (HEAD da branch nusm/dem_4c45a8fc7d3d).
+- **Ambiente:** descartável e offline (`NUSM_HOME`, `HOME`, `USERPROFILE`, `LOCALAPPDATA`, `TMP`/`TEMP` apontando para diretório temporário sob o scratch da sessão; proxies removidos; loopback 127.0.0.1 apenas para testes existentes de board/HookDaemon). Nenhum banco operacional foi acessado ou alterado.
+- **Testes executados:** `uv run python -m pytest tests/test_qa_done_criterion.py tests/test_hardening.py tests/test_report_funnel_cost.py -q` → **32 passed, 12 subtests passed em 1,10s**. A suíte completa não foi executada nesta revisão.
+- **Revisão documental v7:** nenhum código alterado; verificação automática confirmou 0 referências do tipo `arquivo.py:linha` ou `arquivo.py:inicio-fim` no texto humano. O commit de referência permanece `efafc6084822e6b8ad0b1d9b6447f3187d6f27ce`.
+- **Limites do escopo:** esta revisão não toma decisão de gate, não avança fase, não move cards, não publica e não altera infraestrutura. A aprovação do gate TRD permanece exclusiva do operador.
