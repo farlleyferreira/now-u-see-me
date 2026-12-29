@@ -3,3 +3,8 @@ spikes/phase0/hook-events.jsonl
 __pycache__/
 *.pyc
 .worktrees/
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
