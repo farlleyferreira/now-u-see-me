@@ -57,19 +57,24 @@
 <body>
 <main class="page">
   <article class="prose">
-<h1>TRD — Plano de Implementação v1.0 (versão 3)</h1>
-<p><strong>Demanda:</strong> dem_4c45a8fc7d3d   <strong>Versão do TRD:</strong> 3   <strong>SHA de referência:</strong> b97433467231d18afaab03b657443a38e36bb7e0   <strong>Data:</strong> 2026-12-28   <strong>Trilha:</strong> standard   <strong>Autor:</strong> architect-agent  </p>
+<h1>TRD — Plano de Implementação v1.0 (versão 4)</h1>
+<p><strong>Demanda:</strong> dem_4c45a8fc7d3d   <strong>Versão do TRD:</strong> 4   <strong>SHA de referência:</strong> c6d79ef0c0365bd53eb6002c005110e7a5a8f3fd   <strong>Data:</strong> 2026-12-29   <strong>Trilha:</strong> standard   <strong>Autor:</strong> architect-agent  </p>
 <hr>
 <h2>1. Objetivo</h2>
-<p>Este documento reconcilia o TRD v2 com o código no HEAD do branch <code>nusm/dem_4c45a8fc7d3d</code> (SHA b97433467231d18afaab03b657443a38e36bb7e0). Correções desta versão (v3):</p>
+<p>Este documento atualiza o TRD v3 com as decisões implementadas nos commits posteriores ao SHA b974334 que ainda não estavam documentadas. As correções da v3 permanecem integralmente válidas. As adições desta versão (v4) são:</p>
 <ul>
-<li><strong>Schema até v13 / componentes</strong>: a tabela de migrações agora inclui v12 (<code>notifications</code>, AD-21 / CARD-NOTIFY) e v13 (<code>dispatcher_items</code> + <code>card_audits</code>, AD-22 / CARD-FLOW-OPS); <code>notify.py</code> e <code>dispatcher.py</code> entram na seção de componentes (seção 5).</li>
-<li><strong>AD-14 (token)</strong>: o <code>session_secret</code> é entregue ao processo filho por <strong>stdin</strong> em <code>adapters/hermes.py</code> (<code>run_agent()</code> chama <code>runner(cmd, input=session_secret, text=True, ...)</code>), nunca por argv, ambiente ou banco. A nota incorreta &quot;divergência corrigida v1 → v2&quot; foi removida.</li>
-<li><strong>AD-20 (métricas)</strong>: implementada sem alteração de schema; faixas de expectativa, denylist e metas de estimativa ficam na tabela <code>meta</code> existente; o project root é redigido como rótulo sha256.</li>
-<li><strong>AD-20 a AD-24</strong>: marcadas como implementadas com os commits de cada card (METRICS-A 1368d66 + 6f71103, NOTIFY fb69651, FLOW-OPS 0fa3767, HEALTH-DOCS 4970f20, README-CODEX 277e3f9).</li>
-<li><strong>Referências</strong>: todas as referências por número de linha (<code>arquivo.py:NNN</code>) foram substituídas por arquivo + nome de função/símbolo, para o documento não divergir do código.</li>
+<li><strong>AD-25 (CARD-METRICS-B):</strong> funil de fluxo (#92) e custo estimado por card/membro (#100) em <code>report.py</code>; sem preços padrão; agregados parciais honestos com <code>—</code> nomeando a fonte ausente (commits 6179311 + fe783eb).</li>
+<li><strong>AD-26 (CARD-QA-CRITERIA-DONE):</strong> turno de fechamento de critério QA em card <code>done</code> com critério aberto; card não pode ser movido nesse turno (commit 761621b).</li>
+<li><strong>AD-27 (fix/claims):</strong> verificador de claims aprimorado — parsa múltiplos intervalos de linhas, listas, commits fixados e IDs de evidências; uma claim só é <code>verified</code> quando toda referência confere (commit 27981e6).</li>
+<li><strong>AD-28 (fix/security):</strong> endurecimento de segurança fechando achados L6–L43 e M1–M12 (commit 94776ba); resumo dos 30 achados corrigidos.</li>
+<li><strong>AD-29 (fix/guard):</strong> guarda de infraestrutura em <code>hook.py</code> — agentes não podem tocar configurações/perfis do Hermes, o launcher ou os dados do kit; escrita restrita ao projeto ou ao scratch da sessão; <code>nusm_register_project</code> e <code>nusm_open_demand</code> bloqueados para agentes (commit b7b7af2).</li>
+<li><strong>AD-30 (fix/providers):</strong> tabela de modelos por provedor (<code>STRONG</code>/<code>CHEAP</code>) com override em <code>config.json</code>; detecção de quota ampliada para <code>usage_limit</code>, <code>rate-limit</code> e <code>retry after</code> (commit b7b7af2).</li>
+<li><strong>AD-31 (feat/flow):</strong> decisões tardias de gate — <code>Service.late_gates()</code> oferece ao operador gates que a demanda passou sem aprovação do documento mais recente; board exibe gate tardio (commit 86bde8c).</li>
+<li><strong>AD-32 (feat/flow):</strong> TRD-update step — toda <code>architect_validation</code> deve declarar <code>trd: unchanged</code> ou <code>trd: vN</code>; ciclo não sai de execução enquanto o TRD mais recente não estiver aprovado (commit 86bde8c).</li>
+<li><strong>AD-33 (feat/flow):</strong> board iniciado com <code>CREATE_BREAKAWAY_FROM_JOB</code> no Windows; sobrevive ao agente/MCP server que o iniciou (commit 86bde8c).</li>
+<li><strong>AD-34 (fix/supply-chain):</strong> CI/release com privilégio mínimo e todas as actions do GitHub fixadas a SHAs completos (commit b7b7af2).</li>
 </ul>
-<p>As reconciliações da v2 permanecem válidas (AD-04/M-01, AD-14 reserva atômica, AD-15 <code>parse_learning</code>, AD-16 <code>meta.schema_version</code> + sidecar <code>.sha256</code>, atlas com <code>.drawio</code>, endurecimento AC-12, FINDING-M17).</p>
+<p>As reconciliações das versões anteriores (AD-04/M-01, AD-14 reserva atômica, AD-15 <code>parse_learning</code>, AD-16 <code>meta.schema_version</code> + sidecar <code>.sha256</code>, atlas com <code>.drawio</code>, endurecimento AC-12, FINDING-M17, schema v13) permanecem válidas.</p>
 <hr>
 <h2>2. Decisões de Arquitetura</h2>
 <h3>AD-01 — SOULs como arquivos .md no repositório</h3>
@@ -300,7 +305,7 @@
 <p><strong>Rastreabilidade:</strong> AC-12, FINDING-M17</p>
 <hr>
 <h3>AD-20 — Métricas de relatório (CARD-METRICS-A) [implementado — commits 1368d66, 6f71103]</h3>
-<p><strong>Card:</strong> <code>tas_53525b7ea053</code> (DONE). Implementação toda em <code>report.py</code> + <code>tests/test_report_metrics.py</code>; <strong>sem alteração de schema</strong> (SCHEMA_VERSION e <code>schema.sql</code> inalterados nesses commits).</p>
+<p><strong>Card:</strong> <code>tas_53525b7ea053</code> (DONE). Implementação toda em <code>report.py</code> + <code>tests/test_report_metrics.py</code>; <strong>sem alteração de schema</strong>.</p>
 <p><strong>Decisão implementada:</strong></p>
 <ul>
 <li><code>compute_metrics(store, demand_id)</code> em <code>report.py</code> (exposto por <code>compute()</code>) calcula: DORA adaptado (5 métricas; produção fora do alcance, nunca zero), SPACE adaptado (5 dimensões; dimensão sem instrumentação aparece como <code>—</code>), percentis lineares p50/p80/p90/p95 (<code>_percentile()</code>/<code>_percentiles_for()</code>), tendência diária UTC e 7d vs 7d anteriores, autonomia (toques/intervenções), estimativa P/M/G × realizado, previsto pelo scout (<code>scout_forecast</code>) × diff real (<code>diff_stat</code>), diagnóstico de cauda de lead time; glossário com fórmula e tooltip em <code>GLOSSARY</code>.</li>
@@ -332,7 +337,7 @@
 <li>Novo módulo <code>src/nowuseeme/dispatcher.py</code>: dispatcher com claim TTL (<code>CLAIM_TTL=300</code>), tentativas (<code>MAX_ATTEMPTS=2</code>), cooldown (<code>COOLDOWN=60</code>) e promoção por pai; funções <code>enqueue()</code>, <code>get()</code>, <code>list_items()</code>, <code>reclaim_expired()</code>, <code>claim()</code>, <code>complete()</code> (recusa dono expirado/outro; promove pai <code>waiting</code> → <code>queued</code> quando os filhos estão <code>done</code>), <code>fail()</code> (esgota tentativas → <code>gave_up</code>; rate limit → cooldown) e <code>requeue()</code>.</li>
 <li>Destravamento auditado de card parado (#79): <code>Service.unlock_card()</code>, <code>Service.retry_card()</code> (devolve security/qa/validation → dev, reabre critérios verificados, reseta itens do dispatcher) e <code>Service.verify_card()</code> (somente leitura + auditoria) em <code>service.py</code>; limite <code>CARD_TOUCH_LIMIT=3</code>; auditoria na tabela <code>card_audits</code>; CLI <code>unlock</code>, <code>retry</code>, <code>verify</code>; MCP <code>nusm_unlock_card</code>, <code>nusm_retry_card</code>, <code>nusm_verify_card</code>.</li>
 <li>Doctor (#82): <code>_check_stuck_merged()</code> em <code>doctor.py</code> detecta card parado cujo branch/MR já mergeou (<code>_gh_merged()</code> + <code>_branch_merged()</code>, com fallback <code>git merge-base --is-ancestor</code>), integrado a <code>run()</code>.</li>
-<li>Schema <strong>v13</strong> (<code>_UPGRADES[13]</code> em <code>store.py</code>: <code>dispatcher_items</code> + <code>card_audits</code>; idêntico em <code>schema.sql</code>); <code>apply.TABLES</code>/<code>KIND_TABLES</code> incluem as tabelas novas; <code>DEMAND_TABLES</code> em <code>service.py</code> ainda omite <code>dispatcher_items</code>/<code>card_audits</code> (achado L39 low, não bloqueante).</li>
+<li>Schema <strong>v13</strong> (<code>_UPGRADES[13]</code> em <code>store.py</code>: <code>dispatcher_items</code> + <code>card_audits</code>; idêntico em <code>schema.sql</code>); <code>apply.TABLES</code>/<code>KIND_TABLES</code> incluem as tabelas novas.</li>
 <li>Testes em <code>tests/test_flow_ops.py</code>.</li>
 </ul>
 <p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/dispatcher.py</code> (novo), <code>src/nowuseeme/store.py</code>, <code>src/nowuseeme/schema.sql</code>, <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/apply.py</code>, <code>src/nowuseeme/doctor.py</code>, <code>src/nowuseeme/cli.py</code>, <code>src/nowuseeme/mcp_server.py</code>, <code>tests/test_flow_ops.py</code></p>
@@ -360,6 +365,165 @@
 <p><strong>Arquivos afetados:</strong> <code>README.md</code>, <code>src/nowuseeme/adapters/codex.py</code>, <code>tests/test_adapters_sim.py</code></p>
 <p><strong>Rastreabilidade:</strong> parity #189 #160</p>
 <hr>
+<h3>AD-25 — Funil de fluxo (#92) + custo estimado por card/membro (#100) [implementado — commits 6179311, fe783eb]</h3>
+<p><strong>Card:</strong> <code>tas_0135135922b0</code> (DONE). Implementação toda em <code>report.py</code> + <code>tests/test_report_funnel_cost.py</code>; <strong>sem alteração de schema</strong>.</p>
+<p><strong>Funil de fluxo (#92):</strong></p>
+<ul>
+<li><code>compute_flow_funnel(store, demand_id)</code> em <code>report.py</code> calcula por card e por demanda os estágios: espera por dependência (via <code>card_deps</code> → transições <code>done</code>), fila (via <code>dispatcher_items</code> <code>queued</code>/<code>claimed</code>), execução (primeira transição <code>dev</code> → primeira transição <code>done</code>) e espera humana (via <code>documents</code>/<code>decisions</code> sem <code>card_id</code>, nível de demanda).</li>
+<li>Todos os números 100% do banco; instrumentação ausente → <code>None</code> + <code>missing</code> nomeando a fonte; agregado parcial da demanda (algum card sem medição) → <code>None</code> + <code>&quot;demanda parcial (agregado não somado)&quot;</code> nomeando o card e a fonte.</li>
+<li>Renderização: seção <code>## Flow</code> em <code>render_markdown()</code> e seção correspondente em <code>render_html()</code> com <code>—</code> para dados ausentes e escape de títulos.</li>
+</ul>
+<p><strong>Custo estimado (#100):</strong></p>
+<ul>
+<li>Tabela de preços local datada em meta, chave <code>metrics.price_table</code>: <code>get_price_table()</code>/<code>set_price_table()</code> com validação — somente <code>date</code>, <code>currency</code>, <code>prices</code>; classes <code>input</code>/<code>output</code>/<code>cache_read</code>/<code>cache_write</code>; valor finito positivo (rejeita <code>bool</code>/<code>NaN</code>/<code>Inf</code>/negativo); data ISO estrita YYYY-MM-DD; caps <code>MAX_PRICE_TABLE_PROVIDERS=32</code>, <code>MAX_PRICE_TABLE_CLASSES=32</code>, <code>MAX_PRICE_TABLE_MODELS=16</code> e <code>MAX_PRICE_VALUE=1_000_000.0</code> por milhão de tokens; meta corrompida → <code>None</code>.</li>
+<li><strong>Sem preços padrão</strong>: sem tabela configurada → <code>total_cost=None</code>, <code>missing=&quot;metrics.price_table&quot;</code>, rótulo <code>—</code> em Markdown e HTML.</li>
+<li><code>compute_estimated_cost(store, demand_id)</code> em <code>report.py</code>: por card, por membro, não atribuído (runs sem <code>card_id</code>) e total = tokens × preço/1M da tabela datada; rótulo <code>&quot;estimado&quot;</code> + <code>table_date</code>; guarda overflow (<code>math.isfinite</code>); soma total não finita → <code>None</code> + <code>&quot;custo total excede limite numérico (overflow)&quot;</code>.</li>
+<li>Renderização: seção <code>## Custo estimado</code> em Markdown e HTML com tabelas por card e por membro; escape de títulos.</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/report.py</code>, <code>tests/test_report_funnel_cost.py</code></p>
+<p><strong>Rastreabilidade:</strong> parity #92 #100</p>
+<hr>
+<h3>AD-26 — Turno de fechamento de critério QA em card done [implementado — commit 761621b]</h3>
+<p><strong>Card:</strong> <code>tas_ae67248800ed</code> (DONE). Extensão de <code>src/nowuseeme/service.py</code>; <strong>sem alteração de schema</strong>.</p>
+<p><strong>Problema:</strong> Um critério aberto vinculado a um card <code>done</code> nunca podia ser fechado porque <code>check_turn</code> recusava <code>qa-agent</code> em qualquer coluna fora de <code>qa</code>.</p>
+<p><strong>Decisão implementada:</strong></p>
+<ul>
+<li><code>check_turn()</code> em <code>service.py</code>: única exceção — agente <code>qa-agent</code> + coluna do card <code>done</code> + existência de pelo menos um critério com <code>status=&#x27;open&#x27;</code> naquele card (consulta parametrizada <code>LIMIT 1</code>). Sem critério aberto → <code>wrong_column</code> como antes.</li>
+<li><code>set_criterion()</code> inalterado: apenas <code>qa-agent</code>; <code>verified</code> exige evidência <code>test_result</code>; janela fecha quando não resta critério <code>open</code>.</li>
+<li><code>move_card()</code> inalterado: <code>frm==&#x27;done&#x27;</code> → <code>Refused(illegal_move)</code> antes de qualquer verificação de papel; nenhum ator pode mover um card <code>done</code>.</li>
+<li>O turno é auditado como qualquer outro turno normal; nenhum branch especial.</li>
+<li><code>developer-agent</code> e <code>security-agent</code> continuam com <code>wrong_column</code> em cards <code>done</code>.</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/service.py</code>, <code>tests/test_qa_done_criterion.py</code></p>
+<p><strong>Rastreabilidade:</strong> CARD-QA-CRITERIA-DONE, crt_8c46fc524bbe</p>
+<hr>
+<h3>AD-27 — Verificador de claims aprimorado [implementado — commit 27981e6]</h3>
+<p><strong>Problema:</strong> O verificador anterior só aceitava uma única referência <code>path:line</code> por claim; referências como <code>a.py:10-20; b.py:3,7@&lt;sha&gt;</code> eram marcadas como <code>contradicted</code>.</p>
+<p><strong>Decisão implementada:</strong> Refatoração de <code>src/nowuseeme/claims.py</code>; <strong>sem alteração de schema</strong>.</p>
+<ul>
+<li><code>_FILE_TOKEN</code> em <code>claims.py</code>: parsa <code>path:lines</code> com intervalos (<code>10-20</code>), listas (<code>3,7</code>) e fixação a commit via <code>&lt;sha&gt;:path:lines</code> ou <code>path:lines@&lt;sha&gt;</code>.</li>
+<li><code>_SHA_TOKEN</code>: verifica bare commit SHAs (misto de dígitos e letras); <code>_looks_like_sha()</code> descarta números puros e palavras.</li>
+<li><code>_ID_TOKEN</code>: verifica IDs <code>evd_</code>, <code>crt_</code>, <code>tas_</code>, <code>epi_</code> contra as tabelas do banco (<code>_ID_TABLE</code>).</li>
+<li>Classe <code>_Repo</code> em <code>claims.py</code>: acesso cacheado ao repositório — <code>commit_exists()</code> via <code>git cat-file -e</code>, <code>_names()</code> via <code>git ls-tree</code> ou <code>git ls-files</code>.</li>
+<li>Uma claim é <strong>verified</strong> somente quando toda referência confere; <strong>contradicted</strong> quando qualquer referência falha; <strong>unverifiable</strong> quando nada pode ser verificado mecanicamente.</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/claims.py</code>, <code>tests/test_claims.py</code></p>
+<p><strong>Rastreabilidade:</strong> fix(claims)</p>
+<hr>
+<h3>AD-28 — Endurecimento de segurança: fechamento dos achados L6–L43 e M1–M12 [implementado — commit 94776ba]</h3>
+<p><strong>Sem alteração de schema.</strong> Correções em batch sobre múltiplos módulos.</p>
+<p><strong>Resumo dos 30 achados corrigidos:</strong></p>
+<div class="table-wrap"><table><thead><tr><th>Achado</th><th>Correção aplicada</th></tr></thead><tbody>
+<tr><td>L13/L14</td><td><code>_latest_learning</code> em <code>report.py</code> trata blobs corrompidos e newlines em itens de aprendizado</td></tr>
+<tr><td>L15/M7</td><td>links <code>javascript:</code> e <code>data:</code> não são renderizados como âncoras; valores do atlas são de linha única e limitados</td></tr>
+<tr><td>L17/L29</td><td>entradas do atlas limitadas por <code>ATLAS_MAX_ENTRIES</code>; diagramas drawio limitados</td></tr>
+<tr><td>L19–L25</td><td>blobs corrompidos e texto markdown não quebram relatórios</td></tr>
+<tr><td>L22</td><td>banco já na versão atual auto-corrige tabelas/colunas ausentes (<code>Store.migrate()</code>)</td></tr>
+<tr><td>L26</td><td><code>save_threat_model()</code> usa retry on conflict para versionamento</td></tr>
+<tr><td>L27</td><td>bloqueio <code>security → qa</code> considera achados no epic pai e na demanda inteira, não só no <code>card_id</code> fornecido</td></tr>
+<tr><td>L28</td><td>triagem <code>false_positive</code>/<code>redacted</code> exige nota; em <code>critical</code>/<code>high</code> o <code>security-agent</code> deve citar evidência</td></tr>
+<tr><td>L32/L33</td><td>remoção do sandbox retenta e reporta restos; projetos podem ser deletados com linha de auditoria</td></tr>
+<tr><td>L34/L35</td><td>células do <code>AGENTS.md</code> não podem fechar o bloco marcado; roots de export são canônicos, sem symlinks</td></tr>
+<tr><td>L36–L38</td><td>recibo de notificação, mensagem do thread e arquivo outbox comitam como uma unidade; apenas menções reais <code>@operator</code>; cap por execução</td></tr>
+<tr><td>L39</td><td>deleção de demanda remove também <code>dispatcher_items</code> e <code>card_audits</code> (<code>DEMAND_TABLES</code>)</td></tr>
+<tr><td>L40/L41</td><td>erros do dispatcher são mascarados; <code>complete()</code>/<code>fail()</code> verificam sempre o dono do claim</td></tr>
+<tr><td>L42/L43</td><td>doctor recusa nomes de branch que se parecem com opções; executa <code>gh</code> no root do projeto; lê o banco em modo somente-leitura</td></tr>
+<tr><td>M1/M2</td><td>render de SOUL e caminhos de skill permanecem dentro do pacote</td></tr>
+<tr><td>M4</td><td>doctor nunca envia sinal a um PID (<code>EPERM</code> conta como vivo; <code>os.kill(pid, 0)</code> enviaria CTRL_C no Windows)</td></tr>
+<tr><td>M10</td><td>configuração WIP inválida não trava nem interrompe o serviço</td></tr>
+<tr><td>M12</td><td>corpos de hook oversized limitados a <code>MAX_HOOK_BODY</code></td></tr>
+</tbody></table></div>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/dispatcher.py</code>, <code>src/nowuseeme/doctor.py</code>, <code>src/nowuseeme/docs_export.py</code>, <code>src/nowuseeme/notify.py</code>, <code>src/nowuseeme/profiles/__init__.py</code>, <code>src/nowuseeme/report.py</code>, <code>src/nowuseeme/sandbox.py</code>, <code>src/nowuseeme/skills_router.py</code>, <code>src/nowuseeme/store.py</code>, <code>src/nowuseeme/hook_daemon.py</code>, <code>src/nowuseeme/app.py</code>, <code>src/nowuseeme/apply.py</code>, <code>src/nowuseeme/auto_session.py</code>, <code>tests/test_flow_ops.py</code>, <code>tests/test_security.py</code></p>
+<p><strong>Rastreabilidade:</strong> fix(security)</p>
+<hr>
+<h3>AD-29 — Guarda de infraestrutura em <code>hook.py</code> [implementado — commit b7b7af2]</h3>
+<p><strong>Problema:</strong> Agentes que encontravam fricção corrigiam a infraestrutura por conta própria — projetos de teste no banco real, servidor MCP em diretório temporário apontado ao próprio perfil, reescrita do launcher. Instruções não foram suficientes.</p>
+<p><strong>Decisão implementada:</strong> <code>_infra_guard()</code> em <code>src/nowuseeme/hook.py</code>; <strong>sem alteração de schema</strong>.</p>
+<p><strong>Regras do guarda:</strong></p>
+<ul>
+<li><strong>MCP bloqueados para agentes</strong> (<code>_HOST_ONLY_MCP</code>): <code>nusm_register_project</code> e <code>nusm_open_demand</code> — devolvem <code>Refused</code> com mensagem clara apontando o sandbox para testes.</li>
+<li><strong>Escrita fora do projeto</strong> (<code>_write_violation()</code>): ferramentas de escrita (<code>write_file</code>, <code>patch</code>, <code>edit_file</code>, <code>delete_file</code>) têm o caminho verificado; qualquer caminho fora do CWD do projeto ou fora do scratch da sessão Hermes é bloqueado. O data dir do kit também bloqueia independentemente do CWD.</li>
+<li><strong>Escrita no scratch da sessão permitida</strong> (<code>_scratch_ok()</code>): paths dentro de <code>…/hermes/[profiles/&lt;p&gt;/]cache/scratch</code> são permitidos para probes e arquivos temporários.</li>
+<li><strong>Comandos de shell</strong> (<code>_shell_violation()</code>): texto dos argumentos verificado contra padrões de Hermes config/profiles, o launcher (<code>nusm_launch.py</code>, <code>nusm</code>, <code>nusm.exe</code>) e o data dir do kit.</li>
+<li><strong>CLI do kit para agentes</strong> (<code>AGENT_CLI</code>): agentes podem executar apenas os subcomandos de leitura/sandbox do kit (<code>status</code>, <code>report</code>, <code>doctor</code>, <code>export</code>, <code>export-history</code>, <code>secret-scan</code>, <code>sandbox</code>, <code>health</code>, <code>export-agents-md</code>, <code>notify-list</code>, <code>--version</code>, <code>--help</code>, <code>-h</code>); qualquer outro subcomando é recusado.</li>
+<li><strong>Personificação bloqueada</strong>: se o argumento <code>--actor</code> difere do agente corrente, o shell é bloqueado.</li>
+<li><strong>Arquivos Hermes</strong> (<code>_HERMES_FILES</code>): padrões <code>config.yaml/.env/auth.json/SOUL.md/mcp_servers/shell-hooks-allowlist.json</code> dentro de qualquer diretório <code>hermes/</code> são sempre bloqueados.</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/hook.py</code>, <code>tests/test_hook_guard.py</code></p>
+<p><strong>Rastreabilidade:</strong> fix(guard)</p>
+<hr>
+<h3>AD-30 — Tabela de modelos por provedor + override via <code>config.json</code> + detecção de quota [implementado — commit b7b7af2]</h3>
+<p><strong>Problema:</strong> Sem modelo configurado para <code>openai-codex</code> e <code>nous</code>, o runtime caía para o modelo padrão do perfil (Anthropic), fazendo toda a cadeia de fallback falhar com mensagem de quota da Anthropic.</p>
+<p><strong>Decisão implementada:</strong> Extensão de <code>src/nowuseeme/adapters/hermes.py</code>; <strong>sem alteração de schema</strong>.</p>
+<ul>
+<li><code>STRONG</code> e <code>CHEAP</code> em <code>adapters/hermes.py</code>: dicionários com modelo por provedor:</li>
+<li><code>anthropic</code>: <code>claude-sonnet-4-6</code> (strong) / <code>claude-haiku-4-5</code> (cheap)</li>
+<li><code>openai-codex</code>: <code>gpt-6.2-astra</code> (strong e cheap)</li>
+<li><code>nous</code>: <code>deepseek/deepseek-v4.1-flash-1214</code> (strong e cheap)</li>
+<li><code>model_for(agent, provider)</code> em <code>adapters/hermes.py</code>: seleciona <code>STRONG</code> ou <code>CHEAP</code> pela tier do agente, aplica override de <code>{data_dir}/config.json</code> via <code>load_config().get(&quot;models&quot;)</code> → <code>{&quot;strong&quot;: {...}, &quot;cheap&quot;: {...}}</code>; configuração inválida nunca para o agente (captura toda exceção e usa a tabela embutida).</li>
+<li><code>_QUOTA</code> em <code>adapters/hermes.py</code>: regex ampliada para cobrir <code>usage_limit</code>, <code>rate-limit</code>, <code>retry after</code> além dos padrões anteriores.</li>
+<li><code>install()</code> nunca cria diretórios (FINDING-L7); <code>uninstall()</code> restaura o backup de <code>AGENTS.md</code> do usuário (FINDING-L6).</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/adapters/hermes.py</code>, <code>src/nowuseeme/adapters/claude_code.py</code>, <code>src/nowuseeme/adapters/codex.py</code>, <code>tests/test_hermes_adapter.py</code></p>
+<p><strong>Rastreabilidade:</strong> fix(providers)</p>
+<hr>
+<h3>AD-31 — Decisões tardias de gate (<code>Service.late_gates</code>) [implementado — commit 86bde8c]</h3>
+<p><strong>Problema:</strong> Um gate adicionado ao fluxo depois que a demanda já passou aquela fase (p. ex., <code>plan_review</code> ativado enquanto <code>dem_4c45a8fc7d3d</code> estava em execução) ficava sem decisão registrada, e a demanda só poderia encerrar sem aprovação do operador para aquele gate.</p>
+<p><strong>Decisão implementada:</strong> Extensão de <code>src/nowuseeme/service.py</code> e <code>src/nowuseeme/board.py</code>; <strong>sem alteração de schema</strong>.</p>
+<ul>
+<li><code>Service.late_gates(demand_id)</code> em <code>service.py</code>: retorna a lista de gates cujas fases a demanda aberta já passou sem que haja aprovação do documento mais recente do gate. Para cada fase passada, verifica <code>flow.gate_for(phase)</code>, existência de documento (via <code>latest_document()</code>) e ausência de decisão aprovada (via <code>_gate_open()</code>).</li>
+<li><code>Service.decide()</code> em <code>service.py</code>: aceita <code>gate</code> não só quando é o gate da fase atual, mas também quando está em <code>late_gates(demand_id)</code>; o gate tardio nunca move a demanda nem reabre gates já decididos.</li>
+<li><code>board.py</code>: ao renderizar o gate para uma demanda, verifica se existe gate tardio (<code>late_gates()</code>); exibe-o marcado como <code>late=True</code> para decisão do operador.</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/board.py</code>, <code>tests/test_service.py</code>, <code>tests/test_hardening.py</code></p>
+<p><strong>Rastreabilidade:</strong> feat(flow)</p>
+<hr>
+<h3>AD-32 — TRD-update step: toda <code>architect_validation</code> declara <code>trd: unchanged</code> ou <code>trd: vN</code> [implementado — commit 86bde8c]</h3>
+<p><strong>Problema:</strong> O ciclo podia sair de execução com o TRD desatualizado em relação ao código entregue, sem que o operador soubesse que havia mudanças de schema, interface ou decisão não documentadas.</p>
+<p><strong>Decisão implementada:</strong> Extensão de <code>src/nowuseeme/service.py</code>; <strong>sem alteração de schema</strong>.</p>
+<ul>
+<li><code>Service._check_trd_line(demand_id, data)</code> em <code>service.py</code>: chamado por <code>add_evidence()</code> quando <code>kind=&quot;architect_validation&quot;</code>. O texto da evidência é varrido por <code>_TRD_LINE = re.compile(r&quot;(?im)^\s*trd\s*:\s*(unchanged|v(\d+))\b&quot;)</code>.</li>
+<li>Se a linha <code>trd:</code> estiver ausente → <code>Refused(trd_line_missing)</code> com mensagem clara.</li>
+<li>Se <code>trd: vN</code> → verifica se o TRD mais recente da demanda tem version == N; versão errada → <code>Refused(trd_version_mismatch)</code>.</li>
+<li><code>Service.advance_phase()</code> em <code>service.py</code>: ao sair de execução (trilha não-lean com TRD existente), verifica <code>_gate_open(demand_id, &quot;trd&quot;)</code>; TRD não aprovado → <code>Refused(trd_stale)</code>.</li>
+<li><code>src/nowuseeme/profiles/souls/architect-agent.md</code> e <code>src/nowuseeme/skills/architect/SKILL.md</code> atualizados com instrução explícita sobre o step.</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/service.py</code>, <code>src/nowuseeme/profiles/souls/architect-agent.md</code>, <code>src/nowuseeme/skills/architect/SKILL.md</code>, <code>tests/test_service.py</code>, <code>tests/test_hardening.py</code></p>
+<p><strong>Rastreabilidade:</strong> feat(flow)</p>
+<hr>
+<h3>AD-33 — Board iniciado com <code>CREATE_BREAKAWAY_FROM_JOB</code> [implementado — commit 86bde8c]</h3>
+<p><strong>Problema:</strong> No Windows, agentes, servidores MCP e terminais frequentemente rodam dentro de um job object que termina todos os processos ao ser fechado; <code>DETACHED_PROCESS</code> sozinho não sai do job, e o board morria junto com o agente ou servidor MCP que o havia iniciado.</p>
+<p><strong>Decisão implementada:</strong> Extensão de <code>src/nowuseeme/board.py</code>; <strong>sem alteração de schema</strong>.</p>
+<ul>
+<li><code>CREATE_BREAKAWAY_FROM_JOB = 0x01000000</code> definida em <code>board.py</code>.</li>
+<li><code>_spawn_detached(cmd, env, kw, popen)</code> em <code>board.py</code>: no Windows, adiciona <code>CREATE_BREAKAWAY_FROM_JOB</code> às <code>creationflags</code>; captura <code>PermissionError</code> (job proíbe breakaway) e recai para start normal — o board ainda inicia, mas vive apenas enquanto o job existir.</li>
+<li>Fora do Windows: comportamento inalterado.</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>src/nowuseeme/board.py</code></p>
+<p><strong>Rastreabilidade:</strong> feat(flow)</p>
+<hr>
+<h3>AD-34 — CI/release com privilégio mínimo e ações fixadas a SHAs completos [implementado — commit b7b7af2]</h3>
+<p><strong>Problema:</strong> Actions referenciadas por tag (<code>actions/checkout@v4</code>) podem ser atualizadas por terceiros para apontar a código malicioso; permissões de escrita globais nos workflows aumentavam a superfície de ataque.</p>
+<p><strong>Decisão implementada:</strong> Atualização de <code>.github/workflows/ci.yml</code> e <code>.github/workflows/release.yml</code>; <strong>sem alteração de schema</strong>.</p>
+<p>**<code>ci.yml</code>:**</p>
+<ul>
+<li><code>permissions: {contents: read}</code> no nível do workflow (todos os jobs herdam).</li>
+<li>Todas as actions fixadas a SHAs completos: <code>actions/checkout@11d5960a326750d5838078e36cf38b85af677262</code> (v4), <code>actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065</code> (v5).</li>
+</ul>
+<p>**<code>release.yml</code>:**</p>
+<ul>
+<li><code>permissions: {}</code> no nível do workflow (nenhuma permissão padrão).</li>
+<li>Cada job solicita apenas o que precisa: <code>sanitise</code> → <code>{contents: read}</code>; <code>semver</code> → <code>{contents: read}</code>; <code>build</code> → <code>{contents: read}</code>; <code>publish</code> → <code>{id-token: *** contents: write}</code> (apenas este job cria release e publica no PyPI).</li>
+<li>Forbidden-terms check corrigido: <code>env.FORBIDDEN_TERMS</code> movido para nível do job (estava no nível do step, onde <code>if:</code> não enxerga variáveis de ambiente daquele mesmo step).</li>
+<li>Actions fixadas ao mesmo SHA completo do <code>ci.yml</code>.</li>
+</ul>
+<p>**<code>scripts/skills_lint.py</code>:**</p>
+<ul>
+<li>Valida que todo pin de terceiros é um SHA completo (40 hex); licença <code>CC-BY-4.0</code> verificada (FINDING-L3/L4/M2).</li>
+</ul>
+<p><strong>Arquivos afetados:</strong> <code>.github/workflows/ci.yml</code>, <code>.github/workflows/release.yml</code>, <code>scripts/skills_lint.py</code></p>
+<p><strong>Rastreabilidade:</strong> fix(supply-chain), FINDING-M5, FINDING-M6</p>
+<hr>
 <h2>3. Esquema do Banco de Dados — Histórico de Migrações</h2>
 <p>O versionamento usa <code>meta.schema_version</code> (tabela <code>meta(key, value)</code>), lido via <code>Store.schema_version()</code> em <code>store.py</code> (<code>SELECT value FROM meta WHERE key=&#x27;schema_version&#x27;</code>). <strong>Nunca</strong> <code>PRAGMA user_version</code>.</p>
 <p>Antes de cada migração em banco com dados, <code>Store.migrate()</code> cria um backup em <code>{NUSM_HOME}/backups/</code> com sidecar <code>.sha256</code> (<code>_sha_file()</code>) para verificação de integridade. <code>restore()</code> em <code>backup.py</code> exige o sidecar.</p>
@@ -375,9 +539,10 @@
 <tr><td>v9</td><td>9</td><td>atlas_rules(project_id, rule_id, text, source, demand_id, updated_at) + atlas_tech(project_id, name, kind, deps, last_seen_sha, demand_id, updated_at)</td><td>AD-17 / M-07</td></tr>
 <tr><td>v10</td><td>10</td><td>demands.is_kit_cycle + cycle_snapshots(id, demand_id, created_at, prd_md, trd_md, report_html, decisions_json)</td><td>AD-16 / M-04 + M-05</td></tr>
 <tr><td>v11</td><td>11</td><td>threat_models(id, demand_id, version, content, sha256, author) + security_findings(id, demand_id, card_id, kind, severity, status, ...)</td><td>AD-18 / M-08 + M-09</td></tr>
-<tr><td>v12</td><td>12</td><td>notifications(id, demand_id, item_kind CHECK(&#x27;pending_gate&#x27;,&#x27;blocked_card&#x27;,&#x27;operator_mention&#x27;), item_ref, channel, sent_at, acknowledged_at, batch_id) + índice único ix_notifications_item(item_kind, item_ref)</td><td>AD-21 / CARD-NOTIFY</td></tr>
-<tr><td>v13</td><td>13</td><td>dispatcher_items(id, demand_id, card_id, parent_id, status CHECK(&#x27;waiting&#x27;,&#x27;queued&#x27;,&#x27;claimed&#x27;,&#x27;done&#x27;,&#x27;gave_up&#x27;), attempts, max_attempts, cooldown, available_at, claim_ttl, claimed_by, claimed_at, claim_expires_at, last_error, created_at, updated_at) + card_audits(id, demand_id, card_id, action CHECK(&#x27;unlock&#x27;,&#x27;retry&#x27;,&#x27;verify&#x27;), actor, reason, detail, created_at)</td><td>AD-22 / CARD-FLOW-OPS</td></tr>
+<tr><td>v12</td><td>12</td><td>notifications(id, demand_id, item_kind, item_ref, channel, sent_at, acknowledged_at, batch_id) + índice único ix_notifications_item(item_kind, item_ref)</td><td>AD-21 / CARD-NOTIFY</td></tr>
+<tr><td>v13</td><td>13</td><td>dispatcher_items(id, demand_id, card_id, parent_id, status, attempts, ...) + card_audits(id, demand_id, card_id, action, actor, reason, detail, created_at)</td><td>AD-22 / CARD-FLOW-OPS</td></tr>
 </tbody></table></div>
+<p><strong>Schema permanece em v13 para todos os commits posteriores ao TRD v3 (27981e6, 94776ba, b7b7af2, 86bde8c, c6d79ef).</strong></p>
 <p><strong>Notas de reversibilidade:</strong></p>
 <ul>
 <li>v7-v13: backup pré-migração com sidecar <code>.sha256</code> permite restauração via <code>backup.restore()</code>.</li>
@@ -390,15 +555,15 @@
 <tr><td>AC-01</td><td>AD-01</td><td>tas_e41cfb9283ef</td><td>DONE</td></tr>
 <tr><td>AC-02</td><td>AD-02, AD-12</td><td>tas_0dcb86a308a6</td><td>DONE</td></tr>
 <tr><td>AC-03</td><td>AD-13</td><td>tas_d4b059ac5757</td><td>DONE</td></tr>
-<tr><td>AC-04</td><td>—</td><td>tas_2aea4131a232</td><td>planned (aguarda cards pendentes)</td></tr>
+<tr><td>AC-04</td><td>—</td><td>tas_2aea4131a232, tas_7ea1dce44415</td><td>DONE (crt_8c46fc524bbe VERIFICADO)</td></tr>
 <tr><td>AC-05</td><td>AD-09</td><td>tas_a0a3b5671443</td><td>DONE</td></tr>
 <tr><td>AC-06</td><td>AD-08, AD-16, AD-17, AD-18</td><td>vários</td><td>DONE</td></tr>
 <tr><td>AC-07</td><td>AD-11</td><td>tas_c0dd51f3f938</td><td>DONE</td></tr>
 <tr><td>AC-08</td><td>AD-09</td><td>tas_a0a3b5671443</td><td>DONE</td></tr>
 <tr><td>AC-09</td><td>AD-14</td><td>tas_d2690d1c0263</td><td>DONE</td></tr>
-<tr><td>AC-10</td><td>AD-17</td><td>tas_3d4bdc71f554 (md+html), tas_a282d4f2dc2a (.drawio)</td><td>md+html+drawio DONE (5c88d34)</td></tr>
-<tr><td>AC-11</td><td>AD-10</td><td>tas_e739c34ab793</td><td>DONE</td></tr>
-<tr><td>AC-12</td><td>AD-18, AD-19</td><td>tas_1ff6d961a0a5, tas_78999230b94e</td><td>DONE</td></tr>
+<tr><td>AC-10</td><td>AD-17</td><td>tas_3d4bdc71f554 (md+html), tas_a282d4f2dc2a (.drawio)</td><td>DONE</td></tr>
+<tr><td>AC-11</td><td>AD-10, AD-34</td><td>tas_e739c34ab793</td><td>DONE</td></tr>
+<tr><td>AC-12</td><td>AD-18, AD-19, AD-28</td><td>tas_1ff6d961a0a5, tas_78999230b94e</td><td>DONE</td></tr>
 <tr><td>AC-13</td><td>AD-05</td><td>tas_cc357d87f8fd</td><td>DONE</td></tr>
 <tr><td>AC-14</td><td>AD-06</td><td>tas_2a6361ad2093</td><td>DONE</td></tr>
 <tr><td>AC-15</td><td>AD-07</td><td>tas_76b8b50dd174</td><td>DONE</td></tr>
@@ -408,46 +573,53 @@
 <tr><td>AC-19</td><td>AD-15</td><td>tas_62b56494e1b4</td><td>DONE</td></tr>
 <tr><td>AC-20</td><td>AD-16</td><td>tas_0fe4f8e7ad34</td><td>DONE</td></tr>
 </tbody></table></div>
-<p><strong>Métricas/parity implementadas (commits):</strong> AD-20/#91 #93 #94 #97 #98 #99 #101 #102 #104 #107 #112 → CARD-METRICS-A (1368d66, 6f71103); AD-21/#51 #81 → CARD-NOTIFY (fb69651); AD-22/#77 #79 #82 → CARD-FLOW-OPS (0fa3767); AD-23/#103 #65 → CARD-HEALTH-DOCS (4970f20); AD-24/#189 #160 → CARD-README-CODEX (277e3f9).</p>
+<p><strong>Cards adicionais implementados:</strong> AD-20/#91..#112 → CARD-METRICS-A (1368d66, 6f71103); AD-21/#51 #81 → CARD-NOTIFY (fb69651); AD-22/#77 #79 #82 → CARD-FLOW-OPS (0fa3767); AD-23/#103 #65 → CARD-HEALTH-DOCS (4970f20); AD-24/#189 #160 → CARD-README-CODEX (277e3f9); AD-25/#92 #100 → CARD-METRICS-B (6179311, fe783eb); AD-26 → CARD-QA-CRITERIA-DONE (761621b); AD-27 → fix(claims) (27981e6); AD-28 → fix(security) (94776ba); AD-29/AD-30/AD-34 → fix(guard/providers/supply-chain) (b7b7af2); AD-31/AD-32/AD-33 → feat(flow) (86bde8c).</p>
 <hr>
-<h2>5. Componentes implementados no HEAD (b974334)</h2>
+<h2>5. Componentes implementados no HEAD (c6d79ef)</h2>
 <pre><code>src/nowuseeme/
   auto_session.py          AD-14: reserva/dispatch/release atômicos; token por stdin
   backup.py                AD-16: restore com verificação de sidecar .sha256
   board.py                 AD-04: multi-sessão, /api/sessions, isolamento
+                           AD-33: CREATE_BREAKAWAY_FROM_JOB (Windows)
+  claims.py                AD-27: verificador multi-ref (ranges, listas, SHAs, IDs)
   cli.py                   AD-07, AD-11, AD-13, AD-16, AD-21, AD-22, AD-23: CLI completo
   context.py               AD-02, AD-17, AD-18: skills, atlas, threat_model
   dispatcher.py            AD-22: dispatcher TTL/retry/cooldown/promoção por pai
   doctor.py                AD-11, AD-22: --fix, --json, exit codes, checagem de MR mergeado
   docs_export.py           AD-05, AD-17, AD-23: HTML, atlas md+html+drawio, health.html, AGENTS.md
+  hook.py                  AD-29: _infra_guard — bloqueia toque à infra, escrita fora do projeto
   hook_client.py           AD-03: auto-start daemon
   hook_daemon.py           AD-03: HTTP 18766, WAL, idle timeout
   mcp_server.py            todos os ADs: ferramentas MCP (inclui unlock/retry/verify)
   notify.py                AD-21: watchdog de fila humana + recibo durável
   redact.py                AD-18: find_secret_spans, mascaramento
-  report.py                AD-15, AD-20, AD-23: learning, métricas, health
+  report.py                AD-15, AD-20, AD-23, AD-25: learning, métricas, health, funil, custo
   security.py              AD-18, AD-19: severity_blocks, scanner, triagem
-  service.py               AD-04..AD-22: lógica de negócio central
+  service.py               AD-04..AD-32: lógica de negócio central
+                           AD-26: check_turn — exceção QA em card done com critério aberto
+                           AD-31: late_gates() — gates tardios
+                           AD-32: _check_trd_line() — TRD-update step
   skills_router.py         AD-02: route(role, card_type)
   store.py                 v1-v13: migrações, store.write() (BEGIN IMMEDIATE)
   profiles/souls/*.md      AD-01: 9 SOULs como arquivos
-  skills/*/SKILL.md        AD-12: skills por papel
-  adapters/hermes.py       AD-09: adapter Hermes; session_secret por stdin
-  adapters/claude_code.py  AD-09: adapter Claude Code
-  adapters/codex.py        AD-09, AD-24: capacidades em CAPABILITIES</code></pre>
+  skills/*/SKILL.md        AD-12, AD-32: skills por papel; architect inclui TRD-update step
+  adapters/hermes.py       AD-09, AD-30: adapter Hermes; session_secret por stdin; modelos por provedor
+  adapters/claude_code.py  AD-09, AD-30: adapter Claude Code
+  adapters/codex.py        AD-09, AD-24: capacidades em CAPABILITIES
+.github/workflows/
+  ci.yml                   AD-10, AD-34: actions SHA-fixadas; contents:read
+  release.yml              AD-10, AD-34: permissões mínimas por job; actions SHA-fixadas
+scripts/
+  skills_lint.py           AD-34: valida pins SHA completos e licenças</code></pre>
 <hr>
 <h2>6. Achados abertos (não bloqueantes)</h2>
 <div class="table-wrap"><table><thead><tr><th>ID</th><th>Descrição</th><th>Severidade</th><th>Decisão</th></tr></thead><tbody>
-<tr><td>FINDING-L13</td><td><code>report.py</code> <code>_latest_learning</code> sem <code>TypeError</code> para blob corrompido</td><td>low</td><td>follow-up</td></tr>
-<tr><td>FINDING-L14</td><td>itens de aprendizado podem conter newlines (HTML escaped, md não)</td><td>low</td><td>follow-up</td></tr>
-<tr><td>FINDING-L15</td><td>newline injection em markdown de regras do atlas</td><td>low</td><td>follow-up</td></tr>
 <tr><td>FINDING-L16</td><td>schema v9/v10/v11 sem entrada DOWN explícita</td><td>low</td><td>padrão da classe</td></tr>
-<tr><td>FINDING-L17</td><td>sem bounds de tamanho/quantidade em entradas do atlas</td><td>low</td><td>follow-up</td></tr>
-<tr><td>FINDING-L19-L25</td><td>achados de ciclos históricos (evd_23953ef4ea89)</td><td>low</td><td>non-blocking</td></tr>
-<tr><td>FINDING-L26</td><td>save_threat_model: versão max+1 fora da transação (race condition rara)</td><td>low</td><td>follow-up</td></tr>
-<tr><td>FINDING-L27</td><td>bloqueio de security→qa escopado ao card_id fornecido</td><td>low</td><td>follow-up</td></tr>
-<tr><td>FINDING-L28</td><td>triagem redacted/false_positive limpa bloqueio critical/high sem nota do operador</td><td>low</td><td>intencional na triagem de segredo</td></tr>
+<tr><td>FINDING-METRICS-B-LOW</td><td>texto <code>missing</code> do agregado parcial concatena cards sem cap de tamanho (exibição apenas)</td><td>low</td><td>follow-up</td></tr>
+<tr><td>FINDING-QA-DONE-PRE</td><td><code>add_criterion</code> sem verificação de papel do ator; <code>advance_phase</code> sem verificação de papel — pré-existente, fora do escopo dos cards que o detectaram</td><td>low</td><td>follow-up</td></tr>
 </tbody></table></div>
+<p><strong>Achados fechados nesta versão (commit 94776ba):</strong> L13, L14, L15, L17, L19–L25, L22, L26, L27, L28, L32, L33, L34, L35, L36, L37, L38, L39, L40, L41, L42, L43, M1, M2, M4, M7, M10, M12. FINDING-M5 e FINDING-M6 fechados por commit b7b7af2 (AD-34).</p>
+<p><strong>Achados fechados em versões anteriores:</strong> FINDING-M17 (AD-19), FINDING-M16 (AD-18).</p>
   </article>
 </main>
 </body>

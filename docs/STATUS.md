@@ -3,7 +3,37 @@
 > Arquivo de continuidade. Quem retomar o trabalho lê isto primeiro, faz o próximo passo, atualiza este arquivo e commita.
 > Fonte das decisões: `docs/superpowers/specs/2026-12-26-now-u-see-me-design.md` (aprovado) + `...-parity-matrix.md`.
 
-## Estado atual (2026-12-27) — plano v1.0 aprovado; pronto para execução
+## Estado atual (2026-12-29) — v1.0: execução concluída, aguardando aprovações do operador
+
+Branch `nusm/dem_4c45a8fc7d3d` (publicado no GitHub; `main` ainda em `832c350`). Suíte: **731+ testes passando**.
+
+**Demanda `dem_4c45a8fc7d3d`:** fase `execution`, **33/33 cards `done`**, AC-04 verificado (176/176 itens da
+matriz de paridade no escopo = DONE).
+
+**Pendências que dependem do operador (só ele pode fazer):**
+1. Aprovar o **TRD v4** e o gate **plan_review** (pulado: foi ativado depois que a demanda já tinha passado da fase).
+   Os dois aparecem no board como gates pendentes, com os botões Aprovar e Rejeitar.
+2. Depois disso: o manager avança `execution → validation → ready_for_merge` e publica o relatório; reexportar
+   os documentos (`now-u-see-me export dem_4c45a8fc7d3d --root .`); merge na `main` e push.
+3. Publicação: tag `vX.Y.Z` dispara `.github/workflows/release.yml` (PyPI via Trusted Publisher, que precisa ser
+   configurado no PyPI pelo operador; o `gh` local não está autenticado).
+
+**Feito nesta rodada (itens 1–12 pedidos pelo operador):**
+- Correção da QA em card concluído com critério aberto (`761621b`); AC-04 fechado (`crt_8c46fc524bbe`).
+- Verificador de afirmações (`27981e6`, `d569d47`): faixas, listas, commits fixados, ids, `path@sha`. Resultado
+  na demanda: 497 verificadas, 7 contraditas (todas citam o SHA digitado errado `…05150e4`; o arquiteto registrou
+  as versões corretas), 23 não verificáveis (execuções de teste, por natureza).
+- Achados de segurança L6–L43 e M1–M12 corrigidos (`94776ba`, `b7b7af2`); ver `docs/security/findings-closure.md`.
+- Proteção da infraestrutura no hook (agentes não mexem em Hermes, launcher, dados do kit nem no banco real).
+- Modelo por provider na cadeia de fallback (Codex `gpt-6.2-astra`, Nous DeepSeek), sobrescrevível no `config.json`.
+- Board sai do job object no Windows (`CREATE_BREAKAWAY_FROM_JOB`), então não cai junto com agente ou MCP.
+- Gates tardios (`Service.late_gates`) e etapa de atualização do TRD (`trd: unchanged` / `trd: vN` em toda
+  validação do arquiteto; o ciclo não fecha com TRD não aprovado) — `86bde8c`.
+- TRD v4 salvo pelo architect-agent; README reescrito; egg-info removido do git.
+
+---
+
+## Estado anterior (2026-12-27) — plano v1.0 aprovado; pronto para execução
 
 Branch `main`, commit `52fc8c1` (bugfix BUG-C). Repo público: **https://github.com/farlleyferreira/now-u-see-me**
 
