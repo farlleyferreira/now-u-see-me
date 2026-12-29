@@ -60,6 +60,40 @@ class ClaimsTest(TempHome):
         self.assertEqual(self.verdict(c["test_none"]), "verified")  # evidence for test_login now exists
         self.assertEqual(sum(counts.values()), len(c))
 
+    def test_multi_reference_refs(self):
+        (self.repo / "src").mkdir()
+        (self.repo / "src" / "svc.py").write_text("\n".join(f"l{i}" for i in range(1, 11)) + "\n", encoding="utf-8")
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-qm", "y"], check=True)
+        sha2 = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        (self.repo / "src" / "svc.py").write_text("short\n", encoding="utf-8")  # drift after the pinned commit
+        crit = self.svc.add_criterion(self.did, "prd", "c")
+        ev = self.svc.add_evidence(self.did, "log", "x", author="scout-agent")
+        add = lambda kind, ref: self.svc.add_claim(self.did, "qa-agent", "x", kind, ref)  # noqa: E731
+        c = {
+            "range_list": add("file_line", "app.py:1-3; app.py:2,3"),
+            "range_out": add("file_line", "app.py:2-9"),
+            "short_path_pinned": add("file_line", f"svc.py:4-10@{sha2[:12]}"),
+            "sha_prefixed": add("file_line", f"{sha2}:src/svc.py:10"),
+            "drifted_unpinned": add("file_line", "src/svc.py:10"),
+            "mixed_ok": add("other", f"app.py:2, commit {self.sha[:7]}, {crit}, {ev}"),
+            "mixed_bad_id": add("other", f"app.py:2; evd_{'0' * 12}"),
+            "commit_list": add("commit", f"{self.sha}; {sha2[:10]}"),
+            "commit_list_bad": add("commit", f"{self.sha}; 0bad1234cafe"),
+            "outside_root": add("file_line", "../../etc/passwd.txt:1"),
+            "words_only": add("other", "looked at the board"),
+            "test_with_file": add("test", "app.py:3"),
+        }
+        claims.verify(self.store, self.did, self.repo)
+        expect = {"range_list": "verified", "range_out": "contradicted", "short_path_pinned": "verified",
+                  "sha_prefixed": "verified", "drifted_unpinned": "contradicted", "mixed_ok": "verified",
+                  "mixed_bad_id": "contradicted", "commit_list": "verified", "commit_list_bad": "contradicted",
+                  "outside_root": "contradicted", "words_only": "unverifiable", "test_with_file": "verified"}
+        for k, v in expect.items():
+            self.assertEqual(self.verdict(c[k]), v, k)
+
 
 if __name__ == "__main__":
     unittest.main()
