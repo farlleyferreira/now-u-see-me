@@ -915,8 +915,12 @@ class Service:
             raise Refused("wrong_role", f"acceptance criteria are added by {sorted(CRITERION_AUTHORS)}, not {actor!r}")
         self._demand(demand_id)
         self._choice("source", source, CRITERION_SOURCES)
-        if card_id is not None and self._card(card_id)["demand_id"] != demand_id:
-            raise Refused("invalid", "card belongs to another demand")
+        if card_id is not None:
+            card = self._card(card_id)
+            if card["demand_id"] != demand_id:
+                raise Refused("invalid", "card belongs to another demand")
+            if actor == "qa-agent" and card["column_name"] == "done":
+                raise Refused("wrong_column", "QA may only close existing criteria on a done card")
         cid = new_id("crt")
         self._commit("criterion", [self._ins("criteria", {"id": cid, "demand_id": demand_id, "card_id": card_id,
                                                            "source": source, "text": mask(text), "status": "open",
@@ -930,6 +934,9 @@ class Service:
             raise Refused("invalid", f"no criterion {criterion_id}")
         if actor != "qa-agent":
             raise Refused("wrong_role", "only the qa-agent sets acceptance criteria")
+        if crit["card_id"] and self._card(crit["card_id"])["column_name"] == "done":
+            if crit["status"] != "open" or status == "open":
+                raise Refused("wrong_column", "QA may only close existing open criteria on a done card")
         if status == "verified":
             if not evidence_id:
                 raise Refused("missing_evidence", "a verified criterion needs evidence")

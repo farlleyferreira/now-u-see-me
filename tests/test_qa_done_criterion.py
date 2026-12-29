@@ -54,6 +54,14 @@ class QaDoneCriterionTest(TempHome):
             open_crit = self.svc.add_criterion(self.did, "prd", "post-done open criterion", card_id=card, actor="planner-agent")
         return card, open_crit
 
+    def test_qa_cannot_add_or_reopen_criteria_on_done_card(self):
+        card, _ = self.done_card(open_criterion=True)
+        with self.assertRaises(Refused):
+            self.svc.add_criterion(self.did, "prd", "new", card_id=card, actor="qa-agent")
+        verified = self.store.conn.execute("SELECT id FROM criteria WHERE card_id=? AND status='verified'", (card,)).fetchone()[0]
+        with self.assertRaises(Refused):
+            self.svc.set_criterion(verified, "open", None, actor="qa-agent")
+
     def test_qa_refused_on_done_card_without_open_criteria(self):
         card, _ = self.done_card(open_criterion=False)
         with self.assertRaises(Refused) as cm:

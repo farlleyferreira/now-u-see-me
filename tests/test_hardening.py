@@ -136,6 +136,7 @@ class DowngradeAndCapTest(TempHome):
         from nowuseeme import store as store_mod
         st = Store(paths.db_path())
         st.conn.execute("INSERT INTO notifications(id, item_kind, item_ref, sent_at) VALUES ('n1','pending_gate','g',1)")
+        before = list(st.conn.iterdump())
         backup = st.downgrade(8, self.home / "bk")
         self.assertTrue(backup.is_file())
         self.assertEqual(Path(str(backup) + ".sha256").read_text(encoding="utf-8"), store_mod._sha_file(backup))
@@ -150,9 +151,15 @@ class DowngradeAndCapTest(TempHome):
         st = Store(paths.db_path())  # this kit upgrades it back
         self.assertEqual(st.schema_version(), store_mod.SCHEMA_VERSION)
         st.close()
-        old = sqlite3.connect(str(backup))
-        self.assertEqual(old.execute("SELECT count(*) FROM notifications").fetchone()[0], 1)
-        old.close()
+        from nowuseeme.backup import restore
+        recovered_path = self.home / "recovered.db"
+        restore(backup, recovered_path, self.home / "bk")
+        recovered = sqlite3.connect(str(recovered_path))
+        try:
+            self.assertEqual(list(recovered.iterdump()), before)
+            self.assertEqual(recovered.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            recovered.close()
 
     def test_missing_text_is_capped(self):
         from nowuseeme import report
