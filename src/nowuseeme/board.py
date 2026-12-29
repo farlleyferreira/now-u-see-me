@@ -57,12 +57,19 @@ def _windows_acl_restricted(path: Path) -> bool:
         return False
     text = r.stdout.decode("mbcs", errors="replace")
     user = (os.environ.get("USERNAME") or getpass.getuser()).lower()
-    principals = re.findall(r"([^\s:]+):((?:\([^)]*\))+)", text)
+    # FINDING-L11: principals may contain spaces ("DOMAIN\John Smith"); parse one ACE per line after
+    # dropping the path, and compare the account name exactly instead of by substring.
+    body = text.replace(str(path), "", 1)
+    principals = []
+    for line in body.splitlines():
+        m = re.match(r"\s*(.+?):((?:\([^)]*\))+)\s*$", line)
+        if m:
+            principals.append((m.group(1).strip(), m.group(2)))
     if not principals:
         return False
     found = False
     for principal, _ in principals:
-        if user in principal.lower():
+        if principal.lower().rsplit("\\", 1)[-1] == user:
             found = True
         else:
             return False

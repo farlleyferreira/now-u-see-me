@@ -203,6 +203,9 @@ def decide_tool(tool: str | None, args, cwd: str | None, agent: str, git_branch=
     tool = tool or ""
     prefix = next((p for p in AGENT_TOOLS_PREFIXES if tool.startswith(p)), None)
     if agent != "operator":
+        guard = _infra_guard(tool, args, cwd, agent, prefix)
+        if guard:
+            return guard
         if tool in ("terminal", "execute_code", "process", "shell"):
             text = "\n".join(str(args.get(k, "")) for k in ("command", "code", "cmd", "raw"))
             return decide_terminal(text, cwd, git_branch)
@@ -231,6 +234,122 @@ def decide_tool(tool: str | None, args, cwd: str | None, agent: str, git_branch=
 
 
 _HEADER = re.compile(r"^demand_id: (?P<demand>\S+)\ncard_id: (?P<card>\S+)\nproject_root: .*\nyour_name: (?P<agent>[a-z-]+-agent)\n")
+
+# ---- infrastructure guard (agents only) -----------------------------------------------------------------
+# Agents that hit friction have "fixed" the infrastructure on their own: test projects in the real database,
+# a wrapper MCP server in %TEMP% wired into their own profile, a rewritten launcher. Instructions did not stop
+# it, so the hook does: agents may not touch Hermes, the kit's launcher/data, or files outside their project.
+_INFRA_MSG = ("Now U See Me: agents do not change the kit's or the runtime's installation "
+              "(Hermes config/profiles, the launcher, the kit's data, files outside the project). "
+              "Report the problem in your handoff; the operator fixes infrastructure.")
+_HOST_ONLY_MCP = {"nusm_register_project", "nusm_open_demand"}
+# Kit CLI subcommands an agent may run (read-only or sandboxed); everything else is the operator's.
+AGENT_CLI = {"status", "report", "doctor", "export", "export-history", "secret-scan", "sandbox", "health",
+             "export-agents-md", "notify-list", "--version", "--help", "-h"}
+_HERMES_FILES = re.compile(r"(?i)hermes[\\/]+(?:[^\s\\/'\"]+[\\/]+)*?(?:config\.ya?ml|\.env|auth\.json|SOUL\.md|"
+                           r"mcp[_-]?servers|shell-hooks-allowlist\.json)")
+_PY = re.compile(r"(?i)^(?:.*[\\/])?(?:python(?:\d+(?:\.\d+)?)?|py|pythonw|uv|uvx)(?:\.exe)?$")
+_WRITE_TOOLS = ("write_file", "patch", "edit_file", "delete_file")
+_SHELL_TOOLS = ("terminal", "execute_code", "process", "shell")
+
+
+def _is_launcher(tok: str) -> bool:
+    base = re.split(r"[\\/]", tok)[-1].lower()
+    return base in ("nusm_launch.py", "now-u-see-me", "now-u-see-me.exe", "nusm", "nusm.exe")
+
+
+def _scratch_ok(p: Path) -> bool:
+    """Hermes gives every session a scratch folder (…/hermes/[profiles/<p>/]cache/scratch); probes may live there."""
+    parts = [x.lower() for x in p.parts]
+    try:
+        h = parts.index("hermes")
+        c = parts.index("cache", h)
+        s = parts.index("scratch", c)
+    except ValueError:
+        return False
+    return s == c + 1
+
+
+def _write_violation(path: str, cwd: str | None) -> bool:
+    if not path:
+        return False
+    if _touches_data_dir_raw(path) or _HERMES_FILES.search(path):
+        return True
+    if not cwd:
+        return False
+    try:
+        base = Path(cwd).resolve()
+        p = Path(os.path.expanduser(path))
+        p = (p if p.is_absolute() else base / p).resolve()
+    except (OSError, ValueError):
+        return True
+    try:
+        p.relative_to(base)
+        return False
+    except ValueError:
+        return not _scratch_ok(p)
+
+
+def _touches_data_dir_raw(text: str) -> bool:
+    """Like _touches_data_dir but the launcher is *not* exempt: nobody but the kit writes it."""
+    d = paths.data_dir()
+    low = text.replace("\\\\", "\\").lower()
+    return any(v and v.lower() in low for v in {str(d), d.as_posix()})
+
+
+_LAUNCH_RUN = re.compile(r"""(?ix)(?:^|[\s;&|(])(?:"[^"]*?(?:python[\d.]*|py|pythonw)(?:\.exe)?"|\S*?(?:python[\d.]*|py|pythonw)(?:\.exe)?)
+                         \s+["']?[^"'\s]*nusm_launch\.py["']?""")
+
+
+def _shell_violation(text: str, agent: str, tool: str) -> str | None:
+    if _HERMES_FILES.search(text):
+        return _INFRA_MSG
+    if tool == "execute_code" and ("nusm_launch" in text.lower() or _touches_data_dir_raw(text)):
+        return _INFRA_MSG  # agents reach the kit through its MCP tools, not by scripting it
+    if "nusm_launch" in _LAUNCH_RUN.sub(" ", text).lower():
+        return _INFRA_MSG  # the launcher is mentioned without being executed: a write, a copy, an edit
+    toks = _tokens(text)
+    for i, t in enumerate(toks):
+        base = re.split(r"[\\/]", t)[-1].lower()
+        if base in ("hermes", "hermes.exe"):
+            return _INFRA_MSG
+        if not _is_launcher(t):
+            continue
+        if tool == "execute_code":
+            return _INFRA_MSG  # agents reach the kit through its MCP tools, not by scripting the launcher
+        if base == "nusm_launch.py" and not (i > 0 and _PY.match(toks[i - 1])):
+            return _INFRA_MSG  # mentioned but not executed: a write, a copy, an edit
+        rest = []
+        for a in toks[i + 1:]:
+            if a in _SEPARATORS:
+                break
+            rest.append(a)
+        sub = next((a for a in rest if not a.startswith("-") or a in ("--version", "--help", "-h")), None)
+        if sub not in AGENT_CLI:
+            return (f"Now U See Me: `{sub}` is the operator's command; agents use the kit's MCP tools "
+                    f"(allowed here: {', '.join(sorted(AGENT_CLI))}).")
+        for j, a in enumerate(rest):
+            val = a.split("=", 1)[1] if a.startswith("--actor=") else (rest[j + 1] if a == "--actor" and
+                                                                        j + 1 < len(rest) else None)
+            if val is not None and val != agent:
+                return f"Now U See Me: you are {agent}; you cannot act as {val}."
+    return None
+
+
+def _infra_guard(tool: str, args: dict, cwd: str | None, agent: str, prefix: str | None) -> dict | None:
+    if prefix and tool[len(prefix):] in _HOST_ONLY_MCP:
+        return {"action": _BLOCK, "message": "Now U See Me: only the operator's session registers projects and "
+                                             "opens demands. Verify with the test suite or `now-u-see-me sandbox`."}
+    if tool in _WRITE_TOOLS:
+        paths_ = [str(args.get(k, "")) for k in ("path", "file_path", "target") if args.get(k)]
+        if any(_write_violation(p, cwd) for p in paths_):
+            return {"action": _BLOCK, "message": _INFRA_MSG}
+    if tool in _SHELL_TOOLS:
+        text = "\n".join(str(args.get(k, "")) for k in ("command", "code", "cmd", "raw"))
+        msg = _shell_violation(text, agent, tool)
+        if msg:
+            return {"action": _BLOCK, "message": msg}
+    return None
 
 
 def _usage(u):

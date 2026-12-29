@@ -41,8 +41,13 @@ AGENT_HOOK_EVENTS = ["pre_tool_call", "post_tool_call", "pre_llm_call", "post_ap
                      "subagent_start", "subagent_stop", "on_session_start", "on_session_end", "post_compaction"]
 # Provider order chosen by the operator: Anthropic -> OpenAI (Codex subscription) -> Nous Portal. Never Ollama.
 PROVIDERS = ["anthropic", "openai-codex", "nous"]
-STRONG = {"anthropic": "claude-sonnet-4-6"}
-CHEAP = {"anthropic": "claude-haiku-4-5"}
+# Every provider in the chain needs its own model name: without one, the runtime falls back to the profile's
+# default (an Anthropic model) even on the Codex/Nous attempt, and the whole chain fails with Anthropic's quota
+# message. Overridable per installation in <data>/config.json: {"models": {"strong": {...}, "cheap": {...}}}.
+STRONG = {"anthropic": "claude-sonnet-4-6", "openai-codex": "gpt-6.2-astra",
+          "nous": "deepseek/deepseek-v4.1-flash-1214"}
+CHEAP = {"anthropic": "claude-haiku-4-5", "openai-codex": "gpt-6.2-astra",
+         "nous": "deepseek/deepseek-v4.1-flash-1214"}
 CHEAP_ROLES = {"scout-agent", "planner-agent", "data-agent"}
 TOOLSETS = {
     "product-agent": "terminal,file,web",
@@ -55,7 +60,8 @@ TOOLSETS = {
     "manager-agent": "terminal,file",
     "data-agent": "terminal,file",
 }
-_QUOTA = re.compile(r"(usage limit|rate limit|quota|429|insufficient credits|credit balance|resets? at)", re.I)
+_QUOTA = re.compile(r"(usage[ _]limit|rate[- ]limit|quota|429|insufficient credits|credit balance|resets? at|"
+                    r"retry after)", re.I)
 _KW: dict = dict(capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
@@ -263,7 +269,15 @@ def _window_flags(window: bool) -> dict:
 
 
 def model_for(agent: str, provider: str) -> str | None:
-    table = CHEAP if agent in CHEAP_ROLES else STRONG
+    tier = "cheap" if agent in CHEAP_ROLES else "strong"
+    table = dict(CHEAP if tier == "cheap" else STRONG)
+    try:
+        from ..app import load_config
+        override = (load_config().get("models") or {}).get(tier) or {}
+        if isinstance(override, dict):
+            table.update({k: v for k, v in override.items() if isinstance(v, str) and v.strip()})
+    except Exception:  # noqa: BLE001 - a bad config never stops an agent; the built-in table applies
+        pass
     return table.get(provider)
 
 

@@ -26,8 +26,8 @@
       "id": "nusm-architect-the-fool",
       "path": "architect/the-fool/SKILL.md",
       "roles": ["architect-agent"],
-      "license": "Apache-2.0",
-      "pin": null
+      "license": "CC-BY-4.0",
+      "pin": "5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0"
     },
     {
       "id": "nusm-data-data-modeling",
@@ -159,7 +159,7 @@
   "third_party": {
     "_comment": "Third-party skills evaluated but not bundled. Status quarantine = license not confirmed Apache-2.0 compatible. Do not bundle without resolving license.",
     "source_repo": "https://github.com/tech-leads-club/agent-skills",
-    "pinned_commit": "5f4930b79f6b",
+    "pinned_commit": "5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0",
     "pinned_date": "2026-12-25T17:27:05Z",
     "entries": [
       {
@@ -167,7 +167,7 @@
         "category": "decision-making",
         "agents": ["architect-agent"],
         "purpose": "Multi-perspective panel for TRD trade-off decisions.",
-        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b/packages/skills-catalog/skills/(decision-making)/the-jury",
+        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0/packages/skills-catalog/skills/(decision-making)/the-jury",
         "license": "unknown",
         "status": "quarantine"
       },
@@ -176,7 +176,7 @@
         "category": "creation",
         "agents": ["architect-agent"],
         "purpose": "TDD/RFC creation patterns. Adapt to TRD format before use.",
-        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b/packages/skills-catalog/skills/(creation)/create-technical-design-doc",
+        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0/packages/skills-catalog/skills/(creation)/create-technical-design-doc",
         "license": "unknown",
         "status": "quarantine"
       },
@@ -185,7 +185,7 @@
         "category": "architecture",
         "agents": ["scout-agent", "architect-agent"],
         "purpose": "DDD strategic design for atlas of business rules.",
-        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b/packages/skills-catalog/skills/(architecture)/domain-analysis",
+        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0/packages/skills-catalog/skills/(architecture)/domain-analysis",
         "license": "unknown",
         "status": "quarantine"
       },
@@ -194,7 +194,7 @@
         "category": "architecture",
         "agents": ["scout-agent"],
         "purpose": "Maps architectural components for the technical atlas.",
-        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b/packages/skills-catalog/skills/(architecture)/component-identification-sizing",
+        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0/packages/skills-catalog/skills/(architecture)/component-identification-sizing",
         "license": "unknown",
         "status": "quarantine"
       },
@@ -203,7 +203,7 @@
         "category": "architecture",
         "agents": ["scout-agent"],
         "purpose": "Coupling analysis for the technical dependencies atlas.",
-        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b/packages/skills-catalog/skills/(architecture)/coupling-analysis",
+        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0/packages/skills-catalog/skills/(architecture)/coupling-analysis",
         "license": "unknown",
         "status": "quarantine"
       },
@@ -212,7 +212,7 @@
         "category": "security",
         "agents": ["security-agent", "architect-agent"],
         "purpose": "STRIDE-lite threat modeling. Original author: github.com/openai/skills.",
-        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b/packages/skills-catalog/skills/(security)/security-threat-model",
+        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0/packages/skills-catalog/skills/(security)/security-threat-model",
         "license": "unknown",
         "status": "quarantine"
       },
@@ -221,7 +221,7 @@
         "category": "security",
         "agents": ["developer-agent", "security-agent"],
         "purpose": "Language-specific secure coding patterns.",
-        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b/packages/skills-catalog/skills/(security)/security-best-practices",
+        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0/packages/skills-catalog/skills/(security)/security-best-practices",
         "license": "unknown",
         "status": "quarantine"
       },
@@ -230,7 +230,7 @@
         "category": "development",
         "agents": ["developer-agent"],
         "purpose": "Behavioral guidelines to reduce common LLM coding mistakes.",
-        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b/packages/skills-catalog/skills/(development)/coding-guidelines",
+        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0/packages/skills-catalog/skills/(development)/coding-guidelines",
         "license": "unknown",
         "status": "quarantine"
       },
@@ -239,7 +239,7 @@
         "category": "quality",
         "agents": ["qa-agent"],
         "purpose": "Evidence-first PR review with inline GitHub comments.",
-        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b/packages/skills-catalog/skills/(quality)/the-judge",
+        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0/packages/skills-catalog/skills/(quality)/the-judge",
         "license": "unknown",
         "status": "quarantine"
       },
@@ -248,7 +248,7 @@
         "category": "tooling",
         "agents": ["scout-agent", "architect-agent"],
         "purpose": "Mermaid diagram creation for atlas and flow diagrams.",
-        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b/packages/skills-catalog/skills/(tooling)/mermaid-studio",
+        "url": "https://github.com/tech-leads-club/agent-skills/tree/5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0/packages/skills-catalog/skills/(tooling)/mermaid-studio",
         "license": "unknown",
         "status": "quarantine"
       }

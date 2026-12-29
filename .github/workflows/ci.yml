@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# Read-only token for every job; actions pinned to full commit SHAs (FINDING-M5/M6 class).
+permissions:
+  contents: read
+
 jobs:
   test:
     strategy:
@@ -14,8 +18,8 @@ jobs:
         python: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python }}
       - name: Configure git for tests
@@ -32,8 +36,8 @@ jobs:
   doctor:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.13"
       - name: Configure git for tests
@@ -50,8 +54,8 @@ jobs:
   skills-lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.13"
       - name: Validate skills catalog
@@ -59,15 +63,15 @@ jobs:
 
   hygiene:
     runs-on: ubuntu-latest
+    env:
+      FORBIDDEN_TERMS: ${{ secrets.FORBIDDEN_TERMS }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: No absolute home paths in shipped code
         run: |
           ! grep -RInE '(C:\\\\Users\\\\|/home/[a-z]+/|/Users/[a-z]+/)' src/ || (echo "absolute path found" && exit 1)
       - name: Forbidden terms (list kept outside the public repo)
         if: ${{ env.FORBIDDEN_TERMS != '' }}
-        env:
-          FORBIDDEN_TERMS: ${{ secrets.FORBIDDEN_TERMS }}
         run: |
           echo "$FORBIDDEN_TERMS" | tr ',' '\n' | while read -r t; do
             [ -z "$t" ] && continue

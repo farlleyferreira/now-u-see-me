@@ -295,18 +295,21 @@ def send_notification(
             )
             if not inserted.rowcount:
                 return None
+            msg_id = None
             if demand_id is not None:
-                c.execute(
+                msg_id = c.execute(
                     "INSERT INTO messages"
                     "(demand_id, author, kind, text, mentions, created_at) "
                     "VALUES (?, 'nusm-notify', 'system', ?, '[]', ?)",
                     (demand_id, description, now_ts),
-                )
+                ).lastrowid
         try:
             staging.replace(final)
         except OSError:
             with store.write() as c:
                 c.execute("DELETE FROM notifications WHERE id=?", (nid,))
+                if msg_id is not None:
+                    c.execute("DELETE FROM messages WHERE id=?", (msg_id,))
             raise
     finally:
         staging.unlink(missing_ok=True)

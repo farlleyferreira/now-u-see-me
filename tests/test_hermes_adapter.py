@@ -194,11 +194,24 @@ class HermesAdapterTest(TempHome):
             with self.subTest(agent=agent):
                 self.assertEqual(hermes.model_for(agent, "anthropic"), "claude-sonnet-4-6")
 
-    def test_model_for_non_anthropic_providers_has_no_mapping(self):
+    def test_model_for_every_provider_has_a_model(self):
+        """The Codex/Nous attempts must not inherit the profile's Anthropic model."""
         for agent in profiles.AGENTS:
-            for provider in ("openai-codex", "nous"):
+            for provider in hermes.PROVIDERS:
                 with self.subTest(agent=agent, provider=provider):
-                    self.assertIsNone(hermes.model_for(agent, provider))
+                    self.assertTrue(hermes.model_for(agent, provider))
+
+    def test_models_can_be_overridden_in_config(self):
+        cfg = paths.data_dir() / "config.json"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text('{"models": {"strong": {"nous": "custom/x"}}}', encoding="utf-8")
+        self.assertEqual(hermes.model_for("developer-agent", "nous"), "custom/x")
+        self.assertEqual(hermes.model_for("scout-agent", "nous"), hermes.CHEAP["nous"])
+
+    def test_quota_detection_covers_rate_limited_wording(self):
+        for text in ("credentials are rate-limited", "usage_limit_reached (429)", "retry after 10208s"):
+            with self.subTest(text=text):
+                self.assertTrue(hermes._QUOTA.search(text))
 
     def test_run_agent_scout_and_planner_use_cheap_model(self):
         for agent in ("scout-agent", "planner-agent"):
@@ -214,7 +227,7 @@ class HermesAdapterTest(TempHome):
         cmd, _ = r.calls[0]
         self.assertEqual(cmd[cmd.index("-m") + 1], "claude-sonnet-4-6")
 
-    def test_run_agent_fallback_provider_has_no_model_override(self):
+    def test_run_agent_fallback_provider_uses_its_own_model(self):
         r = FakeRunner(results=[(1, "", "usage limit reached"), (0, "ok", "")])
         res = hermes.run_agent(self.svc, self.did, "scout-agent", "look", runner=r, consult=True)
         self.assertTrue(res["ok"])
@@ -223,7 +236,7 @@ class HermesAdapterTest(TempHome):
         second, _ = r.calls[1]
         self.assertEqual(first[first.index("-m") + 1], "claude-haiku-4-5")
         self.assertEqual(second[second.index("--provider") + 1], "openai-codex")
-        self.assertNotIn("-m", second)
+        self.assertEqual(second[second.index("-m") + 1], hermes.CHEAP["openai-codex"])
 
     def test_cli_run_agent_defaults_to_window_false_when_flag_omitted(self):
         fake = mock.Mock(return_value={"ok": True, "provider": "anthropic", "output": ""})

@@ -8,6 +8,7 @@ Exit codes:
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -28,6 +29,7 @@ KNOWN_ROLES = {
 }
 
 REQUIRED_FIELDS = {"id", "path", "roles", "license", "pin"}
+FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 REQUIRED_NONEMPTY = {"id", "path", "roles", "license"}
 
 
@@ -77,10 +79,15 @@ def main() -> int:
             failures += 1
         seen_ids.add(eid)
 
-        # Path must resolve to an existing file
+        # Path must stay inside skills/ (FINDING-M2) and resolve to an existing file
         rel_path = entry.get("path", "")
         if rel_path:
             full_path = SKILLS_DIR / rel_path
+            try:
+                full_path.resolve().relative_to(SKILLS_DIR.resolve())
+            except ValueError:
+                error(f"{prefix}: path '{rel_path}' escapes the skills folder")
+                failures += 1
             if not full_path.exists():
                 error(f"{prefix}: path '{rel_path}' does not exist ({full_path})")
                 failures += 1
@@ -106,6 +113,32 @@ def main() -> int:
         if "pin" not in entry:
             error(f"{prefix}: 'pin' field missing (use null for in-repo skills)")
             failures += 1
+        elif entry["pin"] is not None and not FULL_SHA.match(str(entry["pin"])):
+            error(f"{prefix}: 'pin' must be a full 40-character commit SHA (FINDING-L3)")
+            failures += 1
+        if str(license_).strip().lower() == "unknown":
+            error(f"{prefix}: bundled skills cannot have license 'unknown' (FINDING-L4)")
+            failures += 1
+
+    # FINDING-L3/L4: third-party (not bundled) entries
+    third = data.get("third_party") or {}
+    if third:
+        if not FULL_SHA.match(str(third.get("pinned_commit", ""))):
+            error("third_party.pinned_commit must be a full 40-character commit SHA")
+            failures += 1
+        bundled_ids = {str(e.get("id", "")) for e in entries}
+        for j, t in enumerate(third.get("entries") or []):
+            tprefix = f"third_party.entries[{j}] name={t.get('name', '?')!r}"
+            lic = str(t.get("license", "")).strip().lower()
+            if not lic:
+                error(f"{tprefix}: 'license' is required")
+                failures += 1
+            if lic == "unknown" and t.get("status") != "quarantine":
+                error(f"{tprefix}: license unknown requires status 'quarantine'")
+                failures += 1
+            if t.get("status") == "quarantine" and any(t.get("name", "") in b for b in bundled_ids):
+                error(f"{tprefix}: quarantined skill appears in bundled entries")
+                failures += 1
 
     if failures == 0:
         print(f"skills-lint: OK ({len(entries)} entries)")

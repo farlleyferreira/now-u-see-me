@@ -4,14 +4,14 @@ description: Use when challenging ideas, plans, decisions, or proposals. Pre-mor
 license: CC-BY-4.0
 metadata:
   source: tech-leads-club/agent-skills
-  commit: 5f4930b79f6b
+  commit: 5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0
   original_author: https://github.com/Jeffallan
   original_license: CC-BY-4.0
   attribution: "The Fool" by Jeffallan, CC-BY-4.0, tech-leads-club/agent-skills@5f4930b
 ---
 
 <!-- Attribution: "The Fool" skill by Jeffallan, CC-BY-4.0.
-     Source: https://github.com/tech-leads-club/agent-skills/tree/5f4930b/packages/skills-catalog/skills/(decision-making)/the-fool
+     Source: https://github.com/tech-leads-club/agent-skills/tree/5f4930b79f6b9f2e7df76d4dc21376a88e95b5e0/packages/skills-catalog/skills/(decision-making)/the-fool
      Included with attribution as required by CC-BY-4.0. -->
 
 # The Fool — Pre-mortem and Stress-test

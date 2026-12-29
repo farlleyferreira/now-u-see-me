@@ -145,7 +145,7 @@ class ClaudeCodeInstallUninstallTest(_AdapterSimBase):
         claude_code.uninstall(self.root)
         self.assertFalse((self.root / "AGENTS.md").exists())
 
-    def test_uninstall_removes_backup_if_present(self):
+    def test_uninstall_restores_the_users_backup(self):
         claude_code.install(self.root)
         # Create a stale file so a backup gets made on next install.
         (self.root / "AGENTS.md").write_text("# stale\n", encoding="utf-8")
@@ -153,6 +153,11 @@ class ClaudeCodeInstallUninstallTest(_AdapterSimBase):
         self.assertTrue((self.root / "AGENTS.md.bak").exists())
         claude_code.uninstall(self.root)
         self.assertFalse((self.root / "AGENTS.md.bak").exists())
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), "# stale\n")
+
+    def test_install_refuses_missing_root(self):
+        with self.assertRaises(ValueError):
+            claude_code.install(self.root / "nao" / "existe")
 
     def test_uninstall_warns_when_file_modified(self):
         claude_code.install(self.root)

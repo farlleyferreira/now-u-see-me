@@ -194,8 +194,9 @@ def generate_agents(project_root: Path, check: bool = False) -> list[Path]:
 
 def install(project_root: Path) -> list[str]:
     """Write AGENTS.md into *project_root*.  Returns a list of human-readable steps."""
-    project_root = Path(project_root)
-    project_root.mkdir(parents=True, exist_ok=True)
+    project_root = Path(project_root).expanduser().resolve()
+    if not project_root.is_dir():  # FINDING-L7: never create directories from a caller-supplied path
+        raise ValueError(f"project root is not an existing directory: {project_root}")
     target = project_root / AGENTS_MD_NAME
     backed_up = target.exists()
     generate_agents(project_root, check=False)
@@ -229,10 +230,14 @@ def uninstall(project_root: Path) -> list[str]:
             f"WARNING: {AGENTS_MD_NAME} in {project_root} has been modified; "
             "not removing — delete manually if intended"
         )
+    # FINDING-L6: the user's own file (kept as .bak when we installed) comes back when ours is removed;
+    # when our file was modified it stays, and so does the backup.
     backup = _backup_path(target)
-    if backup.exists():
-        backup.unlink()
-        steps.append(f"{backup.name} backup removed")
+    if backup.exists() and not target.exists():
+        backup.replace(target)
+        steps.append(f"{AGENTS_MD_NAME} restored from {backup.name}")
+    elif backup.exists():
+        steps.append(f"{backup.name} kept (your previous {AGENTS_MD_NAME})")
     return steps
 
 
