@@ -148,7 +148,7 @@ const SCORE_LABEL = {low:"baixo", medium:"médio", high:"alto"};
 const FIELD_LABEL = {complexity:"Complexidade", impact:"Impacto", risk:"Risco"};
 const DOC_LABEL = {prd:"PRD", prd_agent:"PRD (agentes)", trd:"TRD", trd_agent:"TRD (agentes)",
   threat:"Modelo de ameaças", threat_agent:"Modelo de ameaças (agentes)",
-  atlas_rules:"Regras do Atlas", atlas_tech:"Tecnologias do Atlas", summary:"Resumo"};
+  atlas_rules:"Regras do Atlas", atlas_tech:"Tecnologias do Atlas", summary:"Resumo", plan_review:"Revisão do plano"};
 const TRACK_LABEL = {standard:"padrão", reinforced:"reforçada", lean:"enxuta"};
 const KIND_LABEL = {message:"mensagem", consult:"consulta", intervention:"intervenção", handoff:"passagem", system:"sistema", operator:"operador"};
 const phaseLabel = (p) => PHASE_LABEL[p] || p;
@@ -272,6 +272,8 @@ function render(d) {
 function renderGate(d) {
   const g = d.gate, box = el("section", {class:"panel gate full"});
   box.append(el("h2", {}, "Aguardando sua decisão — " + docLabel(g.gate)));
+  if (g.late) box.append(el("div", {class:"muted", "data-gate-warning":"late"},
+    "Este portão foi pulado: a demanda passou por ele antes de ele existir no fluxo. Sua decisão fica registrada, mas não muda a fase atual."));
   if (!g.document) {
     const label = docLabel(g.gate);
     if (g.human_missing) {

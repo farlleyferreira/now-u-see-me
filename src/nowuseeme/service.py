@@ -422,9 +422,31 @@ class Service:
                          (demand_id, kind))
 
     # ---- gates and phases ------------------------------------------------------------------
+    def late_gates(self, demand_id) -> list:
+        """Gates of phases the open demand already left without an approval of the gate's latest document.
+
+        This happens when a gate is added to the flow after a demand went through that phase (plan_review was
+        switched on while dem_4c45a8fc7d3d was already executing). The operator can still decide them later; they
+        never re-block the demand, they only stop being recorded as "not approved" without the operator's word.
+        """
+        d = self._demand(demand_id)
+        if d["status"] != "open" or not d["track"]:
+            return []
+        phases = self.flow.phases(d["track"])
+        if d["phase"] not in phases:
+            return []
+        passed = phases[:phases.index(d["phase"])]
+        out = []
+        for ph in passed:
+            gate = self.flow.gate_for(ph)
+            if gate and gate not in out and self.latest_document(demand_id, self.flow.gate_documents[gate]) \
+                    and not self._gate_open(demand_id, gate):
+                out.append(gate)
+        return out
+
     def decide(self, demand_id, gate, verdict, actor, message_id=None, condition=None, reason=None) -> str:
         d = self._demand(demand_id)
-        if self.flow.gate_for(d["phase"]) != gate:
+        if self.flow.gate_for(d["phase"]) != gate and gate not in self.late_gates(demand_id):
             raise Refused("wrong_phase", f"demand is in phase {d['phase']}, not at the {gate} gate")
         self._choice("verdict", verdict, VERDICTS)
         doc = self.latest_document(demand_id, self.flow.gate_documents[gate])
@@ -509,6 +531,10 @@ class Service:
                                             (demand_id,)).fetchall()
             if not tasks or any(t[0] != "done" for t in tasks):
                 raise Refused("tasks_open", "every task must be done before leaving execution")
+            if d["track"] != "lean" and self.latest_document(demand_id, "trd") and \
+                    not self._gate_open(demand_id, "trd"):
+                raise Refused("trd_stale", "the latest TRD version is not approved by the operator; "
+                                           "approve it before closing the cycle")
         nxt = self.flow.next_phase(d["track"], d["phase"])
         if nxt is None:
             raise Refused("wrong_order", "already at the last phase")
@@ -915,6 +941,8 @@ class Service:
             raise Refused("wrong_role", f"{kind} evidence is recorded by {sorted(roles)}, not {author!r}")
         if card_id is not None and self._card(card_id)["demand_id"] != demand_id:
             raise Refused("invalid", "card belongs to another demand")
+        if kind == "architect_validation":
+            self._check_trd_line(demand_id, data)
         if kind == report.LEARNING_KIND:
             try:
                 text = data if isinstance(data, str) else bytes(data).decode("utf-8")
@@ -942,6 +970,26 @@ class Service:
             "sha256": hashlib.sha256(raw).hexdigest(), "truncated": truncated, "commit_sha": commit_sha,
             "author": author, "created_at": now()})])
         return eid
+
+    _TRD_LINE = re.compile(r"(?im)^\s*trd\s*:\s*(unchanged|v(\d+))\b")
+
+    def _check_trd_line(self, demand_id, data) -> None:
+        """TRD-update step: every architect validation states whether the card changed the TRD.
+
+        `trd: unchanged` when schema, interfaces and decisions are as the TRD says; otherwise the architect saves
+        a new TRD version first and cites it (`trd: vN`, N = the latest version). Leaving execution then needs the
+        operator's approval of that latest version, so the TRD cannot silently fall behind the code.
+        """
+        text = data if isinstance(data, str) else bytes(data).decode("utf-8", "replace")
+        m = self._TRD_LINE.search(text)
+        if not m:
+            raise Refused("trd_line_missing", "architect_validation must state `trd: unchanged` or `trd: vN` "
+                                              "(N = the TRD version saved for this card's changes)")
+        if m.group(2):
+            latest = self.latest_document(demand_id, "trd")
+            if not latest or latest["version"] != int(m.group(2)):
+                have = latest["version"] if latest else "none"
+                raise Refused("trd_version_mismatch", f"cited TRD v{m.group(2)} but the latest saved TRD is v{have}")
 
     def read_evidence(self, evidence_id) -> bytes:
         row = self._one("SELECT data FROM evidence WHERE id=?", (evidence_id,))

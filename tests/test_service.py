@@ -335,6 +335,63 @@ class PlanReviewGateTest(ServiceBase):
         self.assertEqual(col, "dev")
 
 
+class LateGateAndTrdStepTest(ServiceBase):
+    """Item 6: a gate passed without approval can be decided later.  Item 9: the TRD cannot fall behind."""
+
+    def setUp(self):
+        super().setUp()
+        self.to_standard_execution()
+
+    def _operator_ok(self, text="aprovado"):
+        return self.svc.record_operator_message(text, session_id="s1", demand_id=self.did)
+
+    def test_no_late_gate_when_everything_was_approved(self):
+        self.assertEqual(self.svc.late_gates(self.did), [])
+        with self.assertRaises(Refused) as cm:
+            self.svc.decide(self.did, "prd", "approved", actor="operator", message_id=self._operator_ok())
+        self.assertEqual(cm.exception.code, "wrong_phase")
+
+    def test_new_trd_version_in_execution_can_be_approved_late(self):
+        self.svc.save_document(self.did, "trd", "# TRD v2", author="architect-agent")
+        self.assertEqual(self.svc.late_gates(self.did), ["trd", "plan_review"])
+        self.svc.decide(self.did, "trd", "approved", actor="operator", message_id=self._operator_ok())
+        self.svc.decide(self.did, "plan_review", "approved", actor="operator", message_id=self._operator_ok("ok"))
+        self.assertEqual(self.svc.late_gates(self.did), [])
+        self.assertEqual(self.phase(), "execution")  # a late decision never moves the demand
+
+    def test_late_decision_still_needs_an_operator_approval_message(self):
+        self.svc.save_document(self.did, "trd", "# TRD v2", author="architect-agent")
+        with self.assertRaises(Refused) as cm:
+            self.svc.decide(self.did, "trd", "approved", actor="operator",
+                            message_id=self._operator_ok("corrija tudo"))
+        self.assertEqual(cm.exception.code, "not_an_approval")
+
+    def test_architect_validation_needs_a_trd_line(self):
+        for text in ("matches", "trd: maybe"):
+            with self.subTest(text=text), self.assertRaises(Refused) as cm:
+                self.svc.add_evidence(self.did, "architect_validation", text, author="architect-agent")
+            self.assertEqual(cm.exception.code, "trd_line_missing")
+        with self.assertRaises(Refused) as cm:
+            self.svc.add_evidence(self.did, "architect_validation", "trd: v9", author="architect-agent")
+        self.assertEqual(cm.exception.code, "trd_version_mismatch")
+        self.assertTrue(self.svc.add_evidence(self.did, "architect_validation", "ok\ntrd: unchanged",
+                                              author="architect-agent"))
+        self.svc.save_document(self.did, "trd", "# TRD v2", author="architect-agent")
+        self.assertTrue(self.svc.add_evidence(self.did, "architect_validation", "TRD: v2", author="architect-agent"))
+
+    def test_cycle_cannot_close_with_an_unapproved_trd(self):
+        task = self.svc.create_card(self.did, "task", "Impl", assignee="developer-agent", complexity="low",
+                                    impact="low", risk="low", justification="changes foo.py")
+        self.store.conn.execute("UPDATE cards SET column_name='done' WHERE id=?", (task,))
+        self.store.conn.commit()
+        self.svc.save_document(self.did, "trd", "# TRD v2", author="architect-agent")
+        with self.assertRaises(Refused) as cm:
+            self.svc.advance_phase(self.did, actor="manager-agent")
+        self.assertEqual(cm.exception.code, "trd_stale")
+        self.svc.decide(self.did, "trd", "approved", actor="operator", message_id=self._operator_ok())
+        self.assertEqual(self.svc.advance_phase(self.did, actor="manager-agent"), "validation")
+
+
 class ProxyTest(ServiceBase):
     proxy = True
 
@@ -428,7 +485,7 @@ class CardTest(ServiceBase):
         self.svc.move_card(self.task, "validation", actor="qa-agent")
         with self.assertRaises(Refused):
             self.svc.move_card(self.task, "done", actor="architect-agent")
-        self.svc.add_evidence(self.did, "architect_validation", "matches TRD", card_id=self.task, author="architect-agent")
+        self.svc.add_evidence(self.did, "architect_validation", "matches TRD\ntrd: unchanged", card_id=self.task, author="architect-agent")
         self.svc.add_evidence(self.did, "product_validation", "matches PRD", card_id=self.task, author="product-agent")
         self.svc.move_card(self.task, "done", actor="product-agent")
         self.assertEqual(self.col(), "done")

@@ -135,6 +135,25 @@ class HookDaemonBodyCapTest(unittest.TestCase):
         self.assertEqual(hook_daemon.MAX_BODY, 1024 * 1024)
 
 
+class BoardDetachTest(unittest.TestCase):
+    """Item 8: the board leaves the caller's job object so it survives agents/MCP servers ending."""
+
+    def test_breakaway_flag_then_fallback(self):
+        from nowuseeme import board
+        calls = []
+
+        def popen(cmd, env=None, **kw):
+            calls.append(kw.get("creationflags", 0))
+            if len(calls) == 1:
+                raise PermissionError("breakaway denied")
+            return "proc"
+
+        with mock.patch.object(board.os, "name", "nt"):
+            self.assertEqual(board._spawn_detached(["x"], {}, {"creationflags": 8}, popen=popen), "proc")
+        self.assertTrue(calls[0] & board.CREATE_BREAKAWAY_FROM_JOB)
+        self.assertEqual(calls[1], 8)
+
+
 class WindowsAclParsingTest(unittest.TestCase):
     """FINDING-L11: account names with spaces are parsed whole and matched exactly."""
 

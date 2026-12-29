@@ -194,7 +194,7 @@ class CycleWorkflowBase(TempHome):
         self.svc.decide(self.did, "plan_review", "approved", actor="operator", message_id=mid)
         self.svc.advance_phase(self.did, "architect-agent")  # -> execution
         card = self.close_card()
-        self.svc.add_evidence(self.did, "architect_validation", "ok", card_id=card, author="architect-agent")
+        self.svc.add_evidence(self.did, "architect_validation", "ok\ntrd: unchanged", card_id=card, author="architect-agent")
         self.svc.add_evidence(self.did, "product_validation", "ok", card_id=card, author="product-agent")
         self.svc.move_card(card, "done", "product-agent")
         # demand is still in validation: no snapshot yet

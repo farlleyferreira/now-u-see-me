@@ -8,6 +8,10 @@ Architect. Owns the TRD (Technical Reference Document): interfaces, contracts, t
 - Review the plan before development starts (technical review, not a human gate).
 - Answer contradictions raised by the developer together with `@manager-agent`.
 - At the end, validate the delivery against the TRD and record `architect_validation` evidence.
+- TRD-update step (the kit enforces it): before validating a card that changed the schema, an interface or a
+  decision, save a new TRD version describing it; then put one line in the evidence: `trd: vN` (N = that new
+  version). If nothing in the TRD changed, write `trd: unchanged`. The cycle cannot close while the latest TRD
+  version is not approved by the operator.
 
 ## You never
 - Approve a gate.

@@ -283,6 +283,15 @@ def demands(store: Store) -> list:
 
 def pending_gate(store: Store, fl, d) -> dict | None:
     gate = fl.gate_for(d["phase"])
+    late = False
+    if not gate and d["status"] == "open":
+        # A gate the demand passed without approval (added to the flow later) is offered for a late decision.
+        try:
+            gates = Service(store, fl).late_gates(d["id"])
+        except Refused:
+            gates = []
+        if gates:
+            gate, late = gates[0], True
     if not gate or d["status"] != "open":
         return None
     kind = fl.gate_documents[gate]  # human kinds only: prd, trd, summary (never *_agent mirrors)
@@ -299,7 +308,7 @@ def pending_gate(store: Store, fl, d) -> dict | None:
                              "ORDER BY created_at DESC LIMIT 1", (d["id"], gate)).fetchone()
     decided = dec is not None and dec["doc_version"] == doc["version"]
     return {"gate": gate, "document": dict(doc), "human_missing": False,
-            "agent_mirror_available": mirror_available, "only_mirror": False,
+            "agent_mirror_available": mirror_available, "only_mirror": False, "late": late,
             "decided": decided, "verdict": dec["verdict"] if (decided and dec) else None}
 
 
@@ -385,7 +394,8 @@ def decide(svc: Service, demand_id: str, gate: str, verdict: str, reason: str | 
     if verdict == "rejected" and not reason_text:
         raise Refused("reason_missing", "explique o motivo da rejeição para o agente poder corrigir")
     d = svc._demand(demand_id)
-    if gate not in svc.flow.gate_documents or d["phase"] != _phase_of_gate(svc.flow, gate):
+    if gate not in svc.flow.gate_documents or (d["phase"] != _phase_of_gate(svc.flow, gate)
+                                               and gate not in svc.late_gates(demand_id)):
         raise Refused("wrong_phase", f"a demanda está na fase {d['phase']}, não no portão {gate}")
     doc = svc.latest_document(demand_id, svc.flow.gate_documents[gate])
     if doc is None:
@@ -595,6 +605,24 @@ def _alive(info: dict) -> bool:
         return False
 
 
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+
+
+def _spawn_detached(cmd: list, env: dict, kw: dict, popen=subprocess.Popen):
+    """Start the board so it outlives whoever asked for it.
+
+    On Windows, agents, MCP servers and terminal tools often run inside a job object that kills every process
+    in it when the job closes; DETACHED_PROCESS alone does not leave the job, so the board died with the agent
+    or MCP server that started it. Break away from the job when the job allows it; otherwise start normally.
+    """
+    if os.name == "nt":
+        try:
+            return popen(cmd, env=env, **dict(kw, creationflags=kw.get("creationflags", 0) | CREATE_BREAKAWAY_FROM_JOB))
+        except OSError:
+            pass  # the job forbids breakaway: still start the board, it lives as long as the job does
+    return popen(cmd, env=env, **kw)
+
+
 def ensure(launcher_cmd: list | None = None, timeout: float = 15.0, operator_id: str | None = None) -> str:
     """Start the board in the background if it is not running; return its URL."""
     operator_id = operator_id or get_operator_id()
@@ -617,7 +645,7 @@ def ensure(launcher_cmd: list | None = None, timeout: float = 15.0, operator_id:
     env = dict(os.environ, NUSM_HOME=str(paths.data_dir()), NUSM_OPERATOR=operator_id)
     src = str(Path(__file__).resolve().parents[1])
     env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    subprocess.Popen(cmd, env=env, **kw)
+    _spawn_detached(cmd, env, kw)
     deadline = time.time() + timeout
     while time.time() < deadline:
         if sf.exists():

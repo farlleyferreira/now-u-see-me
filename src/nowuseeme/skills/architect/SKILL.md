@@ -15,6 +15,7 @@ description: >
 - Advance phases: assessment → trd_draft → trd_review → planning → plan_review → execution.
 - Review the planner's plan (plan_review gate); advance to execution after sign-off.
 - Provide architect_validation evidence after QA; pass to product-agent for final done.
+- Every architect_validation carries `trd: unchanged` or `trd: vN` (save the new TRD version first when the card changed schema, interfaces or decisions).
 
 ## Documents
 
