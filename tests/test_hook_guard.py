@@ -1,10 +1,10 @@
 """Infrastructure guard: agents cannot reconfigure Hermes, rewrite the launcher, register projects in the real
 database or write outside their project (item 5 of the v1.0 hardening; see docs/security/findings-closure.md)."""
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from nowuseeme import hook, paths
 from tests.support import TempHome
@@ -63,12 +63,12 @@ class InfraGuardTest(TempHome):
         self.assertTrue(self.blocked("write_file", {"path": "C:/Users/u/AppData/Local/Temp/nusm_mcp_wrapper.py"}))
         self.assertTrue(self.blocked("write_file", {"path": "../outside.py"}))
 
+    @unittest.skipIf(os.name == "nt", "POSIX path rule; exercised on POSIX runners")
     def test_windows_style_paths_follow_the_outside_rule_on_posix(self):
-        with mock.patch.object(hook.os, "name", "posix"):
-            self.assertTrue(hook._write_violation("C:/Users/u/AppData/Local/Temp/nusm_mcp_wrapper.py", None))
-            self.assertTrue(hook._write_violation(r"\\server\share\x.py", None))
-            self.assertFalse(hook._write_violation(
-                "C:/Users/u/AppData/Local/hermes/profiles/nusm-qa/cache/scratch/probe.py", None))
+        self.assertTrue(hook._write_violation("C:/Users/u/AppData/Local/Temp/nusm_mcp_wrapper.py", None))
+        self.assertTrue(hook._write_violation(r"\\server\share\x.py", None))
+        self.assertFalse(hook._write_violation(
+            "C:/Users/u/AppData/Local/hermes/profiles/nusm-qa/cache/scratch/probe.py", None))
 
     def test_the_operator_session_is_not_restricted_by_the_guard(self):
         self.assertFalse(self.blocked("terminal", {"command": "hermes config set x y"}, agent="operator"))

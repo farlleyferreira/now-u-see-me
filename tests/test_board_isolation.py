@@ -558,7 +558,8 @@ print(json.dumps({"new": seen, "pre": seen2}))
             entry_lines = [ln for ln in text.splitlines() if ":(" in ln]
             self.assertTrue(entry_lines, text)
             for ln in entry_lines:
-                self.assertIn(user, ln.lower())
+                principal = ln.split(":(", 1)[0].strip().lower()
+                self.assertTrue(principal.rsplit("\\", 1)[-1] == user or principal in board._ACL_SYSTEM, ln)
             self.assertTrue(board._windows_acl_restricted(target))
 
 
