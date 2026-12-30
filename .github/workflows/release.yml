@@ -120,30 +120,12 @@ jobs:
           name: dist
           path: dist/
 
-  # ── 4. Publish to PyPI (OIDC Trusted Publisher) ──────────────────────────────
-  pypi:
-    name: Publish to PyPI
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/p/now-u-see-me
-    permissions:
-      id-token: write
-    steps:
-      - name: Download dist artefacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: dist
-          path: dist/
-
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-
-  # ── 5. Create GitHub Release with changelog ──────────────────────────────────
+  # ── 4. Create GitHub Release with changelog ──────────────────────────────────
+  # The PyPI publish job was removed by operator decision (2026-12-30): the wheel and
+  # sdist ship only as GitHub Release assets. Do not re-add a PyPI job without the operator.
   github-release:
     name: GitHub Release
-    needs: [semver, pypi]
+    needs: [semver, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write

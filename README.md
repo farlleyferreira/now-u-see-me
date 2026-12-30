@@ -28,7 +28,8 @@ Você descreve o que quer em linguagem natural e digita `/now-u-see-me`. Os agen
 uns aos outros por menção. **Você aprova o PRD, o TRD e o plano.** Push, pull request e merge continuam com você.
 
 > [!NOTE]
-> **Status:** v1.0 em validação final, ainda não publicada no PyPI. O runtime de referência é o
+> **Status:** v1.0.0 publicada como [GitHub Release](https://github.com/farlleyferreira/now-u-see-me/releases)
+> (sdist e wheel nos anexos; sem publicação no PyPI). O runtime de referência é o
 > [Hermes](https://hermes-agent.nousresearch.com/docs); os adaptadores de Claude Code e Codex geram o `AGENTS.md`.
 
 ## ✨ Por que

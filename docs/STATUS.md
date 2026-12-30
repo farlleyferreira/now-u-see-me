@@ -6,7 +6,13 @@
 ## Estado atual (2026-12-29) — v1.0.0: ciclo fechado, integrado na `main` e tag publicada
 
 Branch `nusm/dem_4c45a8fc7d3d` integrado por fast-forward na `main`; tag `v1.0.0` dispara o workflow de release
-(guardas de termos, SemVer, build + testes na wheel, PyPI por Trusted Publisher, GitHub Release).
+(guardas de termos, SemVer, build + testes na wheel, GitHub Release com sdist/wheel anexados). **Sem publicação no
+PyPI** — decisão do operador (2026-12-29); o job de PyPI foi removido de `.github/workflows/release.yml`.
+Correções de CI feitas durante o release: guarda de caminhos Windows no POSIX (`hook.py`), `subprocess.Popen`
+resolvido em tempo de chamada (`board.py`), ACL do Windows aceitando `SYSTEM`/`Administrators`/`OWNER RIGHTS`
+(`board.py`), SHA só com dígitos reconhecido como commit (`claims.py`); CI verde em ubuntu/windows (3.10 e 3.13) e
+macOS 3.13. O instrumento temporário de debug (`ci_probe.py`, branches `ci-log-*`, `contents: write` no `ci.yml`)
+foi removido.
 Versão no repo: `1.0.0` (`pyproject.toml`, `nowuseeme.__version__`). Suíte: **736 testes aprovados, 2 pulados**.
 
 Demanda `dem_4c45a8fc7d3d`: `ready_for_merge`, 33/33 tarefas e 9/9 épicos `done`; gates `prd`, `trd` (v7) e

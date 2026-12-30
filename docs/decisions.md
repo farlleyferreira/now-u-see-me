@@ -19,6 +19,11 @@ Formato: data · decisão · motivo · onde se aplica. O operador pode reverter 
 - **Paralelização de tasks independentes não implementada na v0.x**: os cards continuam executados em sequência (um `run-agent` por vez no fluxo do host/board); execução paralela em janelas simultâneas fica documentada como trabalho futuro.
 - **Medição real disponível**: probe de inicialização do launcher (`python <launcher> --version`, 5 execuções): 0,182 / 0,202 / 0,147 / 0,151 / 0,158 s, mediana 0,158 s. Nenhum benchmark ao vivo de LLM ou de hooks foi executado nesta task; os tempos de modelo/overhead do teste dos 5 sites (9,3 min / 5,7 min) permanecem a linha de base.
 
+## 2026-12-29 — v1.0.0: release só no GitHub, sem PyPI (decisão do operador)
+A tag `v1.0.0` publica sdist e wheel como anexos do GitHub Release; o job de PyPI foi removido de
+`.github/workflows/release.yml` e não deve voltar sem pedido do operador. A primeira tentativa de release falhou só
+por falta de Trusted Publisher no PyPI, nada foi publicado lá (`invalid-publisher`).
+
 ## 2026-12-26 — Publication deferred to v1.0 (operator decision)
 GitHub and PyPI publication is skipped for v0.1 and v0.x. The kit is published only when the whole v1.0 runs end to
 end (full parity matrix, doctor green, capability script passing on the three runtimes). Until then: local commits only.
