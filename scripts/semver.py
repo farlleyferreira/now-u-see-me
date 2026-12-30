@@ -82,11 +82,24 @@ def parse_version(tag: str) -> Version:
 
 
 def commits_since(tag: str | None) -> list[str]:
-    """Return list of commit subject lines since *tag* (or all commits)."""
+    """Return list of commit subject lines since *tag* (or all commits).
+
+    When *tag* already points at HEAD — the release workflow checks out the tag it is
+    publishing — that tag is skipped and the previous version tag is used, so the
+    changelog still lists the commits that went into the release.
+    """
     if tag:
-        log_range = f"{tag}..HEAD"
-    else:
-        log_range = "HEAD"
+        tag_sha = _run(["git", "rev-parse", f"{tag}^{{commit}}"])
+        head_sha = _run(["git", "rev-parse", "HEAD"])
+        if tag_sha and tag_sha == head_sha:
+            prior = _run([
+                "git", "tag", "--sort=-version:refname", "--list", "v*", "--merged", "HEAD~1",
+            ])
+            tag = next(
+                (t.strip() for t in prior.splitlines() if SEMVER_RE.match(t.strip())),
+                None,
+            )
+    log_range = f"{tag}..HEAD" if tag else "HEAD"
     out = _run(["git", "log", log_range, "--format=%s"])
     return [line for line in out.splitlines() if line.strip()]
 

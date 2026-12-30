@@ -145,5 +145,41 @@ class TestMainCli(unittest.TestCase):
         self.assertEqual(sv.main(["--validate"]), 2)
 
 
+class TestCommitsSince(unittest.TestCase):
+    """A tag checked out at HEAD must not hide the commits that went into it."""
+
+    def _git(self, cwd, *args):
+        import subprocess
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+
+    def test_tag_at_head_uses_previous_release(self):
+        import os
+        import tempfile
+
+        import semver as sv
+        with tempfile.TemporaryDirectory() as d:
+            self._git(d, "init", "-q")
+            self._git(d, "config", "user.email", "t@example.invalid")
+            self._git(d, "config", "user.name", "t")
+            f = Path(d, "a.txt")
+            f.write_text("1", encoding="utf-8")
+            self._git(d, "add", "a.txt")
+            self._git(d, "commit", "-q", "-m", "feat: first")
+            self._git(d, "tag", "v0.1.0")
+            f.write_text("2", encoding="utf-8")
+            self._git(d, "commit", "-q", "-am", "fix: second")
+            self._git(d, "tag", "v1.0.0")
+            prev = os.getcwd()
+            os.chdir(d)
+            try:
+                self.assertEqual(sv.commits_since("v1.0.0"), ["fix: second"])
+                f.write_text("3", encoding="utf-8")
+                self._git(d, "commit", "-q", "-am", "chore: third")
+                self.assertEqual(sv.commits_since("v1.0.0"), ["chore: third"])
+            finally:
+                os.chdir(prev)
+                self._git(d, "status", "--short")
+
+
 if __name__ == "__main__":
     unittest.main()
