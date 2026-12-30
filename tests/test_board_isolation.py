@@ -554,7 +554,7 @@ print(json.dumps({"new": seen, "pre": seen2}))
         for target in (self.dir, self.sf):
             r = board._icacls([str(target)])
             self.assertEqual(r.returncode, 0)
-            text = r.stdout.decode("mbcs", errors="replace")
+            text = r.stdout.decode("mbcs", errors="replace").replace(str(target), "")
             entry_lines = [ln for ln in text.splitlines() if ":(" in ln]
             self.assertTrue(entry_lines, text)
             for ln in entry_lines:
