@@ -51,6 +51,12 @@ def _icacls(args: list[str]):
     return subprocess.run(["icacls", *args], capture_output=True)
 
 
+# Built-in principals that are not "another user": SYSTEM, Administrators and OWNER RIGHTS may keep an ACE
+# (GitHub-hosted Windows runners inherit explicit ACEs for them on %TEMP%), everyone else denies the check.
+_ACL_SYSTEM = {"nt authority\\system", "nt authority\\sistema", "builtin\\administrators", "builtin\\administradores",
+               "owner rights"}
+
+
 def _windows_acl_restricted(path: Path) -> bool:
     r = _icacls([str(path)])
     if r.returncode != 0:
@@ -69,7 +75,8 @@ def _windows_acl_restricted(path: Path) -> bool:
         return False
     found = False
     for principal, _ in principals:
-        if principal.lower().rsplit("\\", 1)[-1] == user:
+        low = principal.lower()
+        if low.rsplit("\\", 1)[-1] == user or low in _ACL_SYSTEM:
             found = True
         else:
             return False

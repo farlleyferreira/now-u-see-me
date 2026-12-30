@@ -221,6 +221,17 @@ class WindowsAclParsingTest(unittest.TestCase):
         out2 = f"{p} PC\\John Smith:(F)\n                BUILTIN\\Users:(RX)\n"
         self.assertFalse(self._check("John Smith", out2))
 
+    @unittest.skipUnless(os.name == "nt", "mbcs codec is Windows-only")
+    def test_system_principals_do_not_deny_restriction(self):
+        # GitHub-hosted Windows runners inherit explicit ACEs for SYSTEM/Administrators/OWNER RIGHTS on %TEMP%.
+        p = str(Path("C:/d/state.json"))
+        out = (f"{p} RUNNERVM\\runneradmin:(OI)(CI)(F)\n"
+               "                NT AUTHORITY\\SYSTEM:(OI)(CI)(F)\n"
+               "                BUILTIN\\Administrators:(OI)(CI)(F)\n"
+               "                OWNER RIGHTS:(OI)(CI)(F)\n")
+        self.assertTrue(self._check("runneradmin", out))
+        self.assertFalse(self._check("runneradmin", out + "                NT AUTHORITY\\Authenticated Users:(RX)\n"))
+
 
 if __name__ == "__main__":
     unittest.main()
