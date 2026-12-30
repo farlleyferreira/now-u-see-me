@@ -132,8 +132,12 @@ jobs:
       # cannot come out blank through a job output that was never filled in.
       - name: Write release notes
         run: |
+          if [ -z "$(git log -1 --format=%s 2>/dev/null)" ]; then
+            echo "::error::git log returned no subject: $(git log -1 --format=%s 2>&1 | head -1)"
+            echo "::error::cwd=$(pwd) toplevel=$(git rev-parse --show-toplevel 2>&1 | head -1) user=$(id -un)"
+          fi
           python scripts/semver.py --changelog > "$RUNNER_TEMP/release-notes.md"
-          if grep -q '^No conventional commits' "$RUNNER_TEMP/release-notes.md" && [ -n "$(git log -1 --format=%s)" ]; then
+          if grep -q '^No conventional commits' "$RUNNER_TEMP/release-notes.md" && [ -n "$(git log -1 --format=%s 2>/dev/null)" ]; then
             echo "ERROR: empty changelog although the repository has commits" >&2
             exit 1
           fi
