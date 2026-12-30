@@ -137,6 +137,7 @@ jobs:
             echo "::error::cwd=$(pwd) toplevel=$(git rev-parse --show-toplevel 2>&1 | head -1) user=$(id -un)"
           fi
           python scripts/semver.py --changelog > "$RUNNER_TEMP/release-notes.md"
+          echo "::notice::notes_bytes=$(wc -c < "$RUNNER_TEMP/release-notes.md") first=$(head -c 60 "$RUNNER_TEMP/release-notes.md" | tr '\n' ' ') git_subject_len=$(git log -1 --format=%s 2>/dev/null | wc -c) commits=$(git rev-list --count HEAD 2>/dev/null)"
           if grep -q '^No conventional commits' "$RUNNER_TEMP/release-notes.md" && [ -n "$(git log -1 --format=%s 2>/dev/null)" ]; then
             echo "ERROR: empty changelog although the repository has commits" >&2
             exit 1
